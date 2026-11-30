@@ -8,29 +8,18 @@ import { requireScope, type Scope } from "../auth.js";
 import { assertDestructiveAllowed } from "../gate.js";
 import {
   ConflictError,
-  DeviceRejectedError,
-  DeviceUnreachableError,
   NotFoundError,
-  ProblemError,
-  RequestTimeoutError,
   ValidationError,
 } from "../errors.js";
 import { instantToWall, wallToInstant, wallToIso } from "../time.js";
+import { type Caller, I, O, makeCaller, readAll } from "../sdk.js";
+import { readPunches } from "../attendance.js";
 
-type Arg = { in: string | number | boolean } | { out: "bstr" | "i32" | "bool" | "f64" };
-interface CallResult {
-  ret: unknown;
-  out: unknown[];
-}
-interface Ctx {
+interface Ctx extends Caller {
   device: Device;
   query: Record<string, any>;
   body: Record<string, any>;
   params: Record<string, string>;
-  /** Raw SDK call. Never throws on `ret:false`; use `must` for that. */
-  call(method: string, args: Arg[]): Promise<CallResult>;
-  /** SDK call that must return true. */
-  must(method: string, args: Arg[]): Promise<CallResult>;
 }
 interface Reply {
   status?: number;
@@ -49,9 +38,6 @@ interface Route {
   schema?: { querystring?: object; body?: object; params?: object };
   handler(ctx: Ctx): Promise<Reply>;
 }
-
-const I = (v: string | number | boolean): Arg => ({ in: v });
-const O = (t: "bstr" | "i32" | "bool" | "f64"): Arg => ({ out: t });
 
 const str = { type: "string" } as const;
 const pathParamSchemas: Record<string, object> = {
@@ -89,19 +75,6 @@ function parseInstant(name: string, v: unknown): number | null {
   const t = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(s) ? Date.parse(s) : NaN;
   if (Number.isNaN(t)) throw new ValidationError(`${name} must be ISO 8601 with an offset, e.g. 2026-11-30T00:00:00+05:30`);
   return t;
-}
-
-/** Runs a read loop: call `method` until the SDK returns false; each row is the `out` array. */
-async function readAll(ctx: Ctx, prepare: [string, Arg[]], method: string, args: Arg[]): Promise<unknown[][]> {
-  await ctx.must(prepare[0], prepare[1]);
-  const rows: unknown[][] = [];
-  // shortcut: 1M-row cap guards a runaway device; raise if a site really has more
-  for (let i = 0; i < 1_000_000; i++) {
-    const r = await ctx.call(method, args);
-    if (r.ret === false) break;
-    rows.push(r.out);
-  }
-  return rows;
 }
 
 const mn = (c: Ctx) => I(c.device.machineNumber);
@@ -216,15 +189,9 @@ export const routes: Route[] = [
     async handler(c) {
       const since = parseInstant("since", c.query.since);
       const until = parseInstant("until", c.query.until);
-      const rows = await readAll(c, ["ReadGeneralLogData", [mn(c)]], "SSR_GetGeneralLogData", [mn(c), O("bstr"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32")]);
-      const tz = c.device.timezone;
-      const recs = rows
-        .map((o) => {
-          const wall = { y: o[4] as number, mo: o[5] as number, d: o[6] as number, h: o[7] as number, mi: o[8] as number, s: o[9] as number };
-          return { at: wallToInstant(wall, tz), rec: { enrollNumber: o[1], timestamp: wallToIso(wall, tz), verifyMode: o[2], inOutMode: o[3], workCode: o[10] } };
-        })
-        .filter((x) => (since === null || x.at >= since) && (until === null || x.at < until))
-        .sort((a, b) => a.at - b.at);
+      const recs = (await readPunches(c, c.device))
+        .filter((p) => (since === null || p.at >= since) && (until === null || p.at < until))
+        .map(({ at: _at, ...rec }) => ({ at: _at, rec }));
       const page = paginate(recs.map((x) => x.rec), c.query);
       return { body: { records: page.items, nextCursor: page.nextCursor } };
     },
@@ -346,13 +313,6 @@ export const routes: Route[] = [
   },
 ];
 
-function mapPoolError(err: unknown, deviceId: string): never {
-  if (err instanceof ProblemError) throw err;
-  const msg = err instanceof Error ? err.message : String(err);
-  if (/timeout/i.test(msg)) throw new RequestTimeoutError(`Device ${deviceId}: ${msg}`);
-  throw new DeviceUnreachableError(`Device ${deviceId}: ${msg}`);
-}
-
 export async function setupResourceRoutes(
   app: FastifyInstance,
   registry: Map<string, Device>,
@@ -365,24 +325,12 @@ export async function setupResourceRoutes(
       const device = registry.get(params.id!);
       if (!device) throw new NotFoundError(`Device not found: ${params.id}`);
       if (r.destructive) assertDestructiveAllowed(config, req.headers["x-confirm"], device.id, r.summary);
-      const call = async (method: string, args: Arg[]): Promise<CallResult> => {
-        try {
-          return await pool.call(device.id, method, args);
-        } catch (e) {
-          return mapPoolError(e, device.id);
-        }
-      };
       const ctx: Ctx = {
         device,
         params,
         query: (req.query ?? {}) as Record<string, any>,
         body: (req.body ?? {}) as Record<string, any>,
-        call,
-        async must(method, args) {
-          const res = await call(method, args);
-          if (res.ret === false) throw new DeviceRejectedError(`Device ${device.id} rejected ${method}`);
-          return res;
-        },
+        ...makeCaller(pool, device),
       };
       const out = await r.handler(ctx);
       for (const [k, v] of Object.entries(out.headers ?? {})) reply.header(k, v);

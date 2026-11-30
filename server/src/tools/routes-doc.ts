@@ -13,5 +13,5 @@ const lines = [
 for (const r of routes) {
   lines.push(`| ${r.method} | \`${r.path.replace(/:(\w+)/g, "{$1}")}\` | ${r.scope} | ${r.destructive ? "yes" : ""} | ${r.summary}${r.experimental ? " **(experimental)**" : ""} |`);
 }
-lines.push("", "Also: `GET /healthz`, `GET /readyz`, `GET /openapi.json`, `GET /v1/devices`, `GET /v1/devices/{id}`, and the admin escape hatch `POST /v1/devices/{id}/sdk/{method}`.");
+lines.push("", "Also: `GET /healthz`, `GET /readyz`, `GET /openapi.json`, `GET /v1/devices`, `GET /v1/devices/{id}`, `GET /v1/push/status` (see PUSH.md), and the admin escape hatch `POST /v1/devices/{id}/sdk/{method}`.");
 console.log(lines.join("\n"));

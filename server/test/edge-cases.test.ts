@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { buildServer } from "../src/server.js";
 import { Device } from "../src/registry.js";
 import { DevicePool } from "../src/worker/DevicePool.js";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, splitCommand } from "../src/config.js";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -46,10 +46,10 @@ describe(
         { name: "admin", key: "admin-key", scopes: ["admin"] },
       ]);
       process.env.ZKB_ALLOW_DESTRUCTIVE = "true";
-      process.env.ZKB_WORKER_CMD = `node ${path.join(
+      process.env.ZKB_WORKER_CMD = `node "${path.join(
         __dirname,
         "fake-worker.mjs"
-      )}`;
+      )}"`;
       process.env.ZKB_QUEUE_MAX = "2";
       process.env.ZKB_REQUEST_TIMEOUT_MS = "1000";
       process.env.ZKB_WORKER_IDLE_MS = "500";
@@ -57,8 +57,8 @@ describe(
 
       const config = loadConfig();
       devicePool = new DevicePool(
-        config.ZKB_WORKER_CMD.split(" ")[0],
-        config.ZKB_WORKER_CMD.split(" ").slice(1),
+        splitCommand(config.ZKB_WORKER_CMD)[0],
+        splitCommand(config.ZKB_WORKER_CMD).slice(1),
         (deviceId: string) => {
           const device = deviceRegistry.get(deviceId);
           if (!device) return {};

@@ -10,3 +10,5 @@ dist/
 .DS_Store
 config/devices.yaml
 worker/spike-req.jsonl
+dist-windows/
+data/

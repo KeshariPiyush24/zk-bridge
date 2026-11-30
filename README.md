@@ -1,187 +1,78 @@
 # ZK Bridge
 
-REST middleware for eSSL/ZKTeco biometric devices (firmware ZLM60-NF28VA, port 4370).
+A REST middleware (and optional push forwarder) for eSSL / ZKTeco biometric devices that only speak the vendor SDK's encrypted pull protocol and never send attendance over ADMS/iClock push. It wraps the official SDK (`zkemkeeper`) behind a small, stateless HTTP API and can forward new punches to your backend over outbound HTTPS.
 
-## What It Does
-
-Stateless passthrough REST API to encrypted eSSL/ZKTeco devices. The device talks the proprietary pull protocol; this middleware handles:
-- COM SDK binding via Wine under Docker
-- Encrypted auth (via proxy DLL rewriting)
-- Worker process pooling (one per device, serialized calls)
-- JSON request/response protocol with the C++ worker
-- REST routes for attendance log, device status, etc.
-
-## Why
-
-The vendor's COM SDK (`zkemkeeper.ZKEM`) requires Windows or Wine. Direct device communication uses encryption that varies by device; the proxy DLL intercepts and rewrites auth. This keeps state off the host and lets you scale with Docker.
-
-## Honest Note
-
-**You must provide the vendor SDK DLLs.** ZKTeco's SDK is proprietary and licensed. We never redistribute it. Mount it read-only; your licensing is your responsibility.
-
-Device must be reachable on its LAN (TCP 4370). Cloud hosting (e.g., Railway) needs a tunnel/VPN to the device network; direct internet routing will not work.
-
-## Quick Start
-
-```bash
-# 1. Place vendor DLLs in ./sdk/
-mkdir -p sdk
-# ... copy zkemkeeper.dll and related DLLs ...
-
-# 2. Create config
-cp config/devices.example.yaml config/devices.yaml
-# Edit with your device IP, timezone, comm key
-
-# 3. Set environment
-cp .env.example .env
-# Edit: set API key(s), device comm key, port, etc.
-
-# 4. Run
-docker-compose up --build
-
-# 5. Test
-curl http://localhost:8080/healthz
-./scripts/e2e-readonly.sh http://localhost:8080 '<your-admin-key>' front-door
-```
-
-See **docs/DEPLOY.md** for detailed setup and troubleshooting.
-
-## Project Layout
+Verified on an eSSL MB20 (firmware `ZLM60-NF28VA Ver 6.60`, TCP 4370).
 
 ```
-.
-├── Dockerfile           # Multi-stage: worker-build, server-build, final
-├── docker-compose.yml   # Service, volumes, env_file
-├── docker/
-│   └── entrypoint.sh   # SDK staging, Wine init, server start
-├── worker/
-│   ├── zkworker.cpp    # C++ COM caller (IDispatch + VT_BYREF)
-│   ├── zkworker.exe    # Built by build.sh / the Dockerfile (gitignored)
-│   ├── proxy.c         # DLL proxy to rewrite auth (CommKey)
-│   ├── json.hpp        # nlohmann/json header
-│   └── Dockerfile.winebox  # Dev build env (not in prod image)
-├── server/
-│   ├── src/
-│   │   ├── config.ts   # Env parsing (locked)
-│   │   ├── index.ts    # Fastify server
-│   │   ├── worker.ts   # Worker pool + JSON protocol
-│   │   └── routes/     # /v1/* endpoints
-│   ├── package.json    # Node deps
-│   └── tsconfig.json
-├── config/
-│   └── devices.example.yaml  # Device registry template
-├── docs/
-│   ├── CONTRACT.md     # Design constraints (locked)
-│   └── DEPLOY.md       # Deployment guide
-├── scripts/
-│   └── e2e-readonly.sh # Read-only integration test
-├── .env.example        # Env template
-├── .dockerignore       # Build context exclusions
-└── .github/workflows/ci.yml  # CI: server tests, Docker build
+ device  <-- TCP 4370, vendor SDK -->  ZK Bridge  --- REST (read/write) ---> your tools
+                                          '--- outbound HTTPS push ----------> your backend (e.g. CoreOne)
 ```
+
+## Why this exists
+
+On these firmwares the device accepts SDK connections (what eTimeTrackLite uses) but never emits `ATTLOG` records to an ADMS/push server, so push-only backends see heartbeats and user data but no punches. The SDK path works, but the SDK is a Windows COM library. ZK Bridge runs it for you (natively on Windows, or under Wine in Docker on Linux/macOS) and exposes it as REST.
+
+## Run it
+
+| Where | How | Guide |
+|---|---|---|
+| Windows Server / Windows 10+ (recommended for a LAN server) | unzip + `install.ps1`, runs as one Scheduled Task | [docs/WINDOWS.md](docs/WINDOWS.md) |
+| Linux / macOS / anywhere with Docker | Docker image (Wine + Node + worker inside) | [docs/DEPLOY.md](docs/DEPLOY.md) |
+
+**You must supply the vendor SDK DLLs.** They are proprietary and are never committed or bundled; mount or point the installer at your own copy. The device must be reachable on the LAN (TCP 4370); a cloud-hosted copy needs a VPN/tunnel to the device network, which is why the LAN-side install with outbound push is recommended.
+
+## Push to your backend
+
+Set `ZKB_PUSH_URL` + `ZKB_PUSH_SECRET` and the bridge POSTs new punches (HMAC-signed, batched, at-least-once, resumable across reboots). No inbound port, no tunnel. Details and the receiver contract: [docs/PUSH.md](docs/PUSH.md). Spec for a CoreOne receiver: [docs/COREONE-RECEIVER.md](docs/COREONE-RECEIVER.md) (read its "READ FIRST" section). A runnable reference receiver: `scripts/dev-receiver.mjs`.
+
+## REST API
+
+Base path `/v1`, bearer-key auth (`Authorization: Bearer <key>`, scopes `read` < `write` < `admin`), errors as `application/problem+json`, OpenAPI 3.1 at `/openapi.json`. Everything is a passthrough: no business logic, no database.
+
+Main resources per device (`/v1/devices/{id}/...`): `status`, `info`, `time` (get/set), `attendance` (`since`/`until`/cursor paging, ISO timestamps with the device's UTC offset), `operation-logs`, `users` (list/get/create/update/delete), fingerprint `templates` (experimental), plus `GET /v1/push/status`. Full table: [docs/ROUTES.md](docs/ROUTES.md) (generated by `npm run docs:routes`).
+
+Destructive routes (clear attendance, delete user, restart) are **off by default**: they need `ZKB_ALLOW_DESTRUCTIVE=true`, an `admin` key, and header `X-Confirm: <deviceId>`.
 
 ## Configuration
 
-**Environment variables** (all defaults in `server/src/config.ts`):
-- `ZKB_HOST`, `ZKB_PORT` – Server listen
-- `ZKB_DEVICES_FILE` – Device registry (YAML)
-- `ZKB_API_KEYS` – JSON array of `{name, key, scopes}` or file path
-- `ZKB_WORKER_CMD` – Worker exe command
-- `ZKB_SDK_DIR` – SDK mount path (read-only)
-- `ZKB_ALLOW_DESTRUCTIVE` – Gates clear/delete/format (default false)
+Everything is an environment variable (defaults in `server/src/config.ts`). Devices live in a YAML file; comm keys are only ever read from env vars.
 
-**devices.yaml**:
 ```yaml
+# config/devices.yaml
 devices:
   - id: front-door
-    host: 192.168.1.51
+    host: 192.168.1.51        # IPv4 or hostname
     port: 4370
-    commKeyEnv: ZKB_KEY_FRONT_DOOR  # Env var holding the key string
+    commKeyEnv: ZKB_KEY_FRONT_DOOR   # name of the env var holding the key STRING, e.g. 000000
     timezone: Asia/Kolkata
     machineNumber: 1
 ```
 
-Device comm keys are **environment variables only**, never in YAML or git.
+| Variable | Meaning |
+|---|---|
+| `ZKB_API_KEYS` | JSON array of `{name, key, scopes}` (or `ZKB_API_KEYS_FILE`) |
+| `ZKB_DEVICES_FILE` | path to the YAML above |
+| `ZKB_HOST` / `ZKB_PORT` | listen address (Windows install uses `127.0.0.1`) |
+| `ZKB_WORKER_CMD` / `ZKB_SDK_DIR` | worker executable (double quotes allowed for paths with spaces) and SDK folder |
+| `ZKB_ALLOW_DESTRUCTIVE` | gate for destructive routes (default `false`) |
+| `ZKB_PUSH_*` | push settings, see [docs/PUSH.md](docs/PUSH.md) |
 
-## REST API
+## Develop
 
-**Base**: `/v1`
-
-Authentication: `Authorization: Bearer <api-key>` (all routes except `/healthz`).
-
-| Route | Method | Auth | Purpose |
-|-------|--------|------|---------|
-| `/healthz` | GET | none | Server alive |
-| `/readyz` | GET | read | Registry loaded |
-| `/devices` | GET | read | List devices |
-| `/devices/{id}` | GET | read | Device status + reachability |
-| `/devices/{id}/attendance` | GET | read | Punches (cursor pagination, `?since=`/`?until=`) |
-| `/devices/{id}/sdk/{method}` | POST | admin | Escape hatch: raw COM call (read-only methods only) |
-| `/openapi.json` | GET | none | API schema |
-
-Errors: RFC 9457 `application/problem+json` with `type`, `title`, `status`, `detail`, `instance`.
-
-## Security
-
-1. **Vendor SDK**: Read-only mount; never commit to git or redistribute.
-2. **API Keys**: Keep secret; use env vars, not `docker-compose.yml`.
-3. **TLS**: This image has no TLS. Put a reverse proxy (nginx, Traefik) in front if exposed.
-4. **Destructive Routes**: Require `ZKB_ALLOW_DESTRUCTIVE=true`, `admin` scope, and `X-Confirm: <device-id>` header.
-5. **SDK Methods**: Escape hatch allows read-only methods only (Connect, Disconnect, GetSerialNumber, GetDeviceTime, ReadGeneralLogData, SSR_GetGeneralLogData, GetFirmwareVersion, GetProductCode).
-
-## Docker & Deployment
-
-**Build** (3 stages):
-1. **worker-build**: mingw-w64, compiles zkworker.exe + proxy DLL
-2. **server-build**: Node 20, builds TypeScript
-3. **final**: ubuntu 22.04 + wine64 + node 20, non-root user, tini, healthcheck
-
-**Local build** (if APT mirror is blocked):
 ```bash
-docker build --build-arg APT_MIRROR=http://mirrors.edge.kernel.org/ubuntu -t zk-bridge:dev .
+cd server && npm ci && npm test && npm run typecheck   # 90+ tests, fake worker, no device needed
+bash scripts/build-windows-bundle.sh                    # dist-windows/zk-bridge-windows-x64.zip (needs Docker)
+docker build -t zk-bridge:dev .                         # Linux/Wine image
+scripts/e2e-readonly.sh http://localhost:8080 <key> <deviceId>   # read-only check against a real device
 ```
 
-**Docker Compose**:
-- Mounts `./sdk:ro` (vendor DLLs)
-- Mounts `./config:ro` (device registry)
-- Persistent volumes for Wine prefix + staging
-- Port 8080 (configurable via `ZKB_PORT`)
+Layout: `server/` (Fastify + TypeScript), `worker/` (C++ COM client `zkworker.cpp` + `proxy.c`, which supplies the string comm key to the SDK's crypto layer), `windows/` (installer scripts), `docker/`, `docs/`.
 
-**Cloud hosting** (Railway, Heroku, etc.):
-- Requires amd64 platform (ARM not supported by Wine 6.0)
-- SDK volume mount (not portable across hosts; use Railway volumes or mount sidecar)
-- Device reachability: needs VPN/tunnel to device LAN (no direct internet route)
+## Status and limits
 
-See **docs/DEPLOY.md** for Railway-specific notes and troubleshooting.
-
-## Known Limits
-
-- **One session per device**: Worker processes serialize calls per device.
-- **Stateless**: No cursors stored; callers manage pagination.
-- **Wine 6.0**: Not all advanced COM features; COM objects from other libraries may not work.
-- **Apple Silicon**: Emulated amd64 (slower).
-
-## Testing
-
-**Server**: `npm test` (fake worker, CI only)
-
-**E2E (read-only, real device)**:
-```bash
-docker-compose up
-./scripts/e2e-readonly.sh http://localhost:8080 '<admin-key>' front-door
-# Expected: serial number, punch count
-```
-
-## License & Attribution
-
-Repo code: standard open-source (see LICENSE if present).
-
-**Vendor SDK**: Not included. You must license separately from ZKTeco. We never redistribute it.
-
-## References
-
-- **docs/CONTRACT.md** – Design constraints & hard facts (locked)
-- **docs/DEPLOY.md** – Deployment, troubleshooting, Railway notes
-- **server/README.md** – API endpoints & server internals
-- **.env.example** – Full list of env vars
-- **scripts/e2e-readonly.sh** – Read-only integration check against a real device
+- Verified on real hardware (through Docker): status, info, time get/set, users list/get/create/update/delete, attendance, operation logs, and the push loop (19 real punches delivered, signature verified, restart without re-send).
+- Not verified on hardware: restart, clear attendance, enable/disable, fingerprint-template writes, door settings.
+- Windows scripts: parsed and logic-tested with PowerShell 7 and checked for Windows PowerShell 5.1 compatibility; **not yet run on a real Windows Server** (see the checklist at the end of [docs/WINDOWS.md](docs/WINDOWS.md)).
+- Calls to one device are serialized (the device allows one SDK session); a full attendance read holds that session for the duration.
+- Licensing: this project does not include or grant any right to the vendor SDK.

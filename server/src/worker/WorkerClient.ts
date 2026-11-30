@@ -84,7 +84,7 @@ export class WorkerClient extends EventEmitter {
                 this.ready = true;
                 this.emit("ready");
                 resolve();
-                return;
+                continue;
               }
 
               this.handleResponse(response as WorkerResponse);

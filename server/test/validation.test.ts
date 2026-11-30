@@ -224,3 +224,13 @@ describe("registry host", () => {
     expect(() => loadRegistry(write("bad host!"))).toThrow();
   });
 });
+
+import { splitCommand } from "../src/config.js";
+describe("splitCommand", () => {
+  it("splits on whitespace and honours double quotes (paths with spaces)", () => {
+    expect(splitCommand("node a.mjs")).toEqual(["node", "a.mjs"]);
+    expect(splitCommand('node "/Users/x/Think Pixel Labs/w.mjs" --flag')).toEqual(["node", "/Users/x/Think Pixel Labs/w.mjs", "--flag"]);
+    expect(splitCommand('"C:\\Program Files\\zk\\zkworker.exe"')).toEqual(["C:\\Program Files\\zk\\zkworker.exe"]);
+    expect(() => splitCommand("   ")).toThrow();
+  });
+});

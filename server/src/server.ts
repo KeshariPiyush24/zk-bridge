@@ -1,12 +1,14 @@
 import fastify, { FastifyError } from "fastify";
 import fastifySwagger from "@fastify/swagger";
 import process from "process";
-import { Config, loadConfig } from "./config.js";
+import { Config, loadConfig, splitCommand } from "./config.js";
 import { Device, loadRegistry } from "./registry.js";
 import { parseApiKeys, setupAuthPlugin } from "./auth.js";
 import { isProblemError } from "./errors.js";
 import { DevicePool } from "./worker/DevicePool.js";
 import { setupRoutes } from "./routes/index.js";
+import { pusherFromConfig } from "./push/pusher.js";
+import { requireScope } from "./auth.js";
 
 export interface ServerOptions {
   config: Config;
@@ -90,8 +92,8 @@ export async function buildServer(
   const devicePool =
     opts.devicePool ||
     new DevicePool(
-      config.ZKB_WORKER_CMD.split(" ")[0]!,
-      config.ZKB_WORKER_CMD.split(" ").slice(1),
+      splitCommand(config.ZKB_WORKER_CMD)[0]!,
+      splitCommand(config.ZKB_WORKER_CMD).slice(1),
       getWorkerEnv,
       config.ZKB_QUEUE_MAX,
       config.ZKB_WORKER_IDLE_MS,
@@ -104,6 +106,19 @@ export async function buildServer(
 
   // Set up routes
   await setupRoutes(app as any, deviceRegistry, devicePool, config);
+
+  // Push to CoreOne (off unless ZKB_PUSH_URL is set)
+  const pusher = pusherFromConfig(config, deviceRegistry, devicePool, app.log);
+  (app as any).pusher = pusher;
+  app.get("/v1/push/status", { preHandler: requireScope("read"), schema: { tags: ["push"], summary: "Push-to-CoreOne progress per device", security: [{ bearer: [] }] } }, async () =>
+    pusher ? pusher.getStatus() : { enabled: false }
+  );
+  if (pusher) app.addHook("onReady", async () => pusher.start());
+  // One ordered close hook: stop pushing first, then end the worker processes (they would be orphaned otherwise)
+  app.addHook("onClose", async () => {
+    await pusher?.stop();
+    await devicePool.shutdown();
+  });
 
   // Error handler for problem+json
   app.setErrorHandler((error: FastifyError, request: any, reply: any) => {

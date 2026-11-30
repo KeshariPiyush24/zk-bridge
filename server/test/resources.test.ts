@@ -37,6 +37,8 @@ describe("device resource routes (fake worker)", () => {
   const logs: string[] = [];
 
   async function boot(env: Record<string, string> = {}) {
+    // FAKE_* knobs are inherited by spawned workers: never leak one test's knobs into the next
+    for (const k of Object.keys(process.env)) if (k.startsWith("FAKE_")) delete process.env[k];
     Object.assign(process.env, {
       ZKB_KEY_FRONT: SECRET,
       ZKB_API_KEYS: JSON.stringify([
@@ -45,7 +47,7 @@ describe("device resource routes (fake worker)", () => {
         { name: "a", key: "admin-key", scopes: ["read", "write", "admin"] },
       ]),
       ZKB_ALLOW_DESTRUCTIVE: "false",
-      ZKB_WORKER_CMD: `node ${path.join(dir, "fake-worker.mjs")}`,
+      ZKB_WORKER_CMD: `node "${path.join(dir, "fake-worker.mjs")}"`,
       ZKB_LOG_LEVEL: "info",
       FAKE_LOG: logFile,
       ...env,
@@ -69,7 +71,11 @@ describe("device resource routes (fake worker)", () => {
   }
 
   beforeAll(async () => { app = await boot(); });
-  afterAll(async () => { await app.close(); fs.rmSync(logFile, { force: true }); });
+  afterAll(async () => {
+    await app.close();
+    fs.rmSync(logFile, { force: true });
+    for (const k of Object.keys(process.env)) if (k.startsWith("FAKE_")) delete process.env[k];
+  });
   beforeEach(() => fs.rmSync(logFile, { force: true }));
 
   const get = (url: string, key = "read-key") => app.inject({ method: "GET", url, headers: H(key) });
