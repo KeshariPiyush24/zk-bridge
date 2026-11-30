@@ -1,0 +1,12 @@
+# vendor SDK binaries: licensed, never commit
+sdk/
+*.dll
+*.DLL
+*.exe
+node_modules/
+dist/
+*.log
+.env
+.DS_Store
+config/devices.yaml
+worker/spike-req.jsonl

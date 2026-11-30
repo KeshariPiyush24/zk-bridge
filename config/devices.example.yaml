@@ -1,0 +1,7 @@
+devices:
+  - id: front-door
+    host: 192.168.1.51
+    port: 4370
+    commKeyEnv: ZKB_KEY_FRONT_DOOR
+    timezone: Asia/Kolkata
+    machineNumber: 1

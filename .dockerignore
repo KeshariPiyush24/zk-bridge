@@ -1,0 +1,48 @@
+# .dockerignore - exclude files from Docker build context
+
+# Git
+.git
+.gitignore
+.gitattributes
+
+# Node
+node_modules/
+npm-debug.log
+yarn.lock
+package-lock.json
+.npm
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# CI
+.github/workflows
+
+# Local development
+.env
+.env.local
+*.log
+
+# Test coverage
+coverage/
+.nyc_output/
+
+# Build artifacts (we rebuild in Docker)
+dist/
+build/
+
+# SDK (never in image, mounted read-only)
+sdk/
+/sdk
+
+# Docs (optional to include)
+docs/
+README.md

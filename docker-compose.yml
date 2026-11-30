@@ -1,0 +1,33 @@
+services:
+  zk-bridge:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        APT_MIRROR: ""
+    platform: linux/amd64
+    container_name: zk-bridge
+    restart: unless-stopped
+    ports:
+      - "${ZKB_PORT:-8080}:8080"
+    volumes:
+      - ./sdk:/sdk:ro
+      - ./config:/config:ro
+      - zkb-wine:/home/zkb/.wine
+    env_file:
+      - .env
+    environment:
+      - ZKB_SDK_DIR=/sdk
+      - ZKB_OPT_SDK_DIR=/opt/sdk
+      - WINEPREFIX=/home/zkb/.wine
+      - DISPLAY=:99
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  zkb-wine:
+    driver: local

@@ -1,0 +1,4 @@
+FROM --platform=linux/amd64 ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive WINEDEBUG=-all WINEARCH=win64 WINEPREFIX=/wine
+RUN sed -i 's|http://archive.ubuntu.com/ubuntu|http://mirrors.edge.kernel.org/ubuntu|g; s|http://security.ubuntu.com/ubuntu|http://mirrors.edge.kernel.org/ubuntu|g' /etc/apt/sources.list \
+ && dpkg --add-architecture i386 && apt-get update && apt-get install -y --no-install-recommends wine64 wine32 xvfb xauth tcpdump ca-certificates python3 binutils mingw-w64 && rm -rf /var/lib/apt/lists/*
