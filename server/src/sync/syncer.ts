@@ -316,26 +316,24 @@ export class Syncer {
   }> {
     const changes: ReportedChange[] = [];
 
-    // Detect device-only changes (new or changed users on device)
+    // What we tell CoreOne changed on the device since the last shadow: new/edited users and device-side deletes.
+    const observedAt = new Date(this.now()).toISOString();
+    const reported: Array<{ enrollNumber: string; type: "added" | "updated" | "removed"; observedAt: string }> = [];
     for (const [enroll, user] of observed) {
       const shadow = st.users[enroll];
       if (!shadow) {
-        changes.push({ enrollNumber: enroll, type: "added", user });
+        reported.push({ enrollNumber: enroll, type: "added", observedAt });
       } else if (
         shadow.name !== user.name ||
         shadow.privilege !== user.privilege ||
         shadow.enabled !== user.enabled ||
         (shadow.cardNumber ?? "") !== (user.cardNumber ?? "")
       ) {
-        changes.push({ enrollNumber: enroll, type: "updated", user });
+        reported.push({ enrollNumber: enroll, type: "updated", observedAt });
       }
     }
-
-    // Detect device-side deletes
     for (const enroll of Object.keys(st.users)) {
-      if (!observed.has(enroll)) {
-        changes.push({ enrollNumber: enroll, type: "removed" });
-      }
+      if (!observed.has(enroll)) reported.push({ enrollNumber: enroll, type: "removed", observedAt });
     }
 
     const body = JSON.stringify({
@@ -347,8 +345,16 @@ export class Syncer {
         firmware: "unknown", // TODO: read from device
       },
       knownRevision: st.lastRevision,
-      users: Array.from(observed.values()),
-      changes,
+      users: Array.from(observed.values()).map(u => ({
+        enrollNumber: u.enrollNumber,
+        name: u.name,
+        privilege: u.privilege,
+        enabled: u.enabled,
+        cardNumber: u.cardNumber,
+        hasPassword: false,
+        fingerprints: 0,
+      })),
+      changes: reported,
     });
 
     const ts = String(Math.floor(this.now() / 1000));
@@ -373,14 +379,26 @@ export class Syncer {
 
     const json = (await res.json()) as {
       unchanged?: boolean;
-      revision?: number;
+      revision?: string | number;
       desired?: Array<{ enrollNumber: string; name: string; privilege: number; enabled: boolean; cardNumber?: string; state?: "present" | "disabled" }>;
       unclaimed?: string[];
     };
 
+    // Convert revision string to number (Unix timestamp in seconds) if it's an ISO string
+    let revisionNumber: number;
+    if (json.revision) {
+      if (typeof json.revision === 'string') {
+        revisionNumber = Math.floor(new Date(json.revision).getTime() / 1000);
+      } else {
+        revisionNumber = json.revision;
+      }
+    } else {
+      revisionNumber = st.lastRevision ?? 1;
+    }
+
     // If unchanged, return empty desired
     if (json.unchanged === true) {
-      return { changes, desired: [], unclaimed: json.unclaimed ?? [], revision: json.revision ?? st.lastRevision ?? 1 };
+      return { changes, desired: [], unclaimed: json.unclaimed ?? [], revision: revisionNumber };
     }
 
     return {
@@ -390,7 +408,7 @@ export class Syncer {
         state: (d.state ?? "present") as "present" | "disabled",
       })),
       unclaimed: json.unclaimed ?? [],
-      revision: json.revision ?? st.lastRevision ?? 1,
+      revision: revisionNumber,
     };
   }
 

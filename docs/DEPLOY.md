@@ -23,8 +23,8 @@ Then update `docker-compose.yml` volumes to point to your custom folder.
 ### 2. Configure the Device
 ```bash
 # Copy and edit config
-cp config/devices.example.yaml config/devices.yaml
-# Edit with your device host, port, timezone, comm key env var name
+cp config/zk-bridge.example.yaml config/zk-bridge.yaml
+# Edit with your device host, port, timezone, comm key env var name, and optional coreone sync settings
 ```
 
 ### 3. Set Environment Variables

@@ -22,4 +22,4 @@ All paths are under `/v1`. Scope = minimum API-key scope. Destructive routes als
 | PUT | `/devices/{id}/users/{enrollNumber}/templates/{fingerIndex}` | write |  | Write a fingerprint template (experimental: not yet verified on hardware) **(experimental)** |
 | GET | `/devices/{id}/operation-logs` | read |  | Device operation (admin) log, oldest first |
 
-Also: `GET /healthz`, `GET /readyz`, `GET /openapi.json`, `GET /v1/devices`, `GET /v1/devices/{id}`, `GET /v1/push/status` (see PUSH.md), and the admin escape hatch `POST /v1/devices/{id}/sdk/{method}`.
+Also: `GET /healthz`, `GET /readyz`, `GET /openapi.json`, `GET /v1/devices`, `GET /v1/devices/{id}`, `GET /v1/push/status` (see PUSH.md), `GET /v1/sync/status` (see SYNC.md, read scope), and the admin escape hatch `POST /v1/devices/{id}/sdk/{method}`.

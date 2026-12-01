@@ -47,16 +47,36 @@ The installer checks the bundle, verifies that zkemkeeper.dll is 64-bit, stops a
 
 ## Configure
 
-- `config\devices.yaml`: id, `host` (device IP), `port` (4370), `commKeyEnv` (name of the env var holding the comm key), `timezone` (IANA name, e.g. `Asia/Kolkata`).
-- `config\zk-bridge.env`: `ZKB_KEY_<NAME>=<comm key>` for each device, and the push block:
+- `config/zk-bridge.yaml`: unified config file holding `coreone:` (optional sync), `server:`, `defaults:`, and `devices:` sections.
+- Each device: `id`, `host` (device IP), `port` (default 4370), `commKeyEnv` (name of the env var holding the comm key), `timezone` (IANA name, e.g. `Asia/Kolkata`), plus optional `tag`, `serial`, `syncEvery` (per-device override), and sync policy fields (`onConflict`, `onDeviceDelete`).
+- Comm keys: stored in env vars only, referenced by name in the YAML.
 
-```
-ZKB_PUSH_URL=https://<your-coreone-api>/hardware/v1/bridge/attendance
-ZKB_PUSH_SECRET=<same secret CoreOne verifies with, 16+ characters>
-ZKB_PUSH_INITIAL=now        # now | all | an ISO-8601 time with offset
+```yaml
+# config/zk-bridge.yaml
+coreone:
+  url: https://your-coreone/hardware/v1/bridge
+  nodeId: your-node-id
+  secret: ${ZKB_BRIDGE_SECRET}
+  syncEvery: 60s
+  fullReconcileEvery: 15m
+
+devices:
+  - id: 1
+    host: 192.168.1.51
+    port: 4370
+    commKeyEnv: ZKB_KEY_DEVICE_1
+    timezone: Asia/Kolkata
+    tag: front-door
 ```
 
-Apply changes: `powershell -ExecutionPolicy Bypass -File C:\zk-bridge\scripts\restart.ps1`.
+Env vars for secrets:
+```
+ZKB_KEY_DEVICE_1=000000
+ZKB_BRIDGE_SECRET=your-shared-secret-with-coreone
+ZKB_PUSH_SECRET=your-push-secret (if using legacy push-only mode)
+```
+
+Also update `config/zk-bridge.env` with server and push settings if needed.
 
 ## Check, update, remove
 

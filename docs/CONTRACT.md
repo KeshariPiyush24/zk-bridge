@@ -3,10 +3,32 @@
 Repo root = this folder (will be renamed `zk-bridge`). Nothing vendor goes in git: `sdk/` is gitignored.
 
 ## Goal
-REST middleware for eSSL/ZKTeco devices that talk the encrypted pull protocol (firmware ZLM60-NF28VA, port 4370).
-Server (Node 20 + TypeScript + Fastify) talks to one **worker process per device**. Worker = small Windows C++ exe
-run under Wine inside Docker; it loads the vendor COM SDK `zkemkeeper.ZKEM` and calls any method by name.
-Stateless passthrough: no DB, no cursors. Callers do `?since=` filtering and dedupe.
+
+REST middleware for eSSL/ZKTeco devices that talk the encrypted pull protocol (firmware ZLM60-NF28VA, port 4370), with optional two-way sync over outbound HTTPS. Server (Node 20 + TypeScript + Fastify) talks to one **worker process per device**. Worker = small Windows C++ exe run under Wine inside Docker; it loads the vendor COM SDK `zkemkeeper.ZKEM` and calls any method by name. Stateless passthrough (no DB, no cursors) for read/write operations; sync maintains only a local shadow file for idempotent reconciliation. The bridge NEVER calls inbound to the device or CoreOne; it polls and receives commands outbound-only.
+
+## Configuration: single YAML file
+
+One file `config/zk-bridge.yaml` (or `ZKB_CONFIG_FILE` env override) holds `coreone:`, `server:`, `defaults:`, and `devices:` sections. Durations written as `30s`, `5m`, `15m`. Device IDs can be numeric. Env vars override YAML; `${ENV_NAME}` substituted in string values. Legacy `devices.yaml` + env-only setup still works as fallback when the YAML file is absent.
+
+## Sync engine
+
+If `coreone.url` is set, the bridge polls CoreOne every `syncEvery` (default 60 s) with:
+1. Device's observed user set.
+2. Changes since last sync (added, updated, removed).
+3. Known revision number (from CoreOne's last response).
+
+CoreOne responds with:
+1. Desired user set (reconciled against CoreOne's employees and policy).
+2. New revision number.
+3. Unclaimed (device-side enrollments not matching employees).
+
+Bridge then:
+- Reconciles (write desired, delete per `onDeviceDelete` policy).
+- Fetches pending commands (ENROLL, UPDATE, DELETE, PULL_LOGS, PUSH_USERS).
+- Reports command outcomes.
+- Sends heartbeat (online, error, unclaimed count, pending command count).
+
+Shadow file (`data/sync-state.json`) holds the last agreed state; advances only after successful write+report (no data loss on crash). Device is source of truth; shadow is read-only on first startup or after corruption. Conflict policy is per-device: `coreone-wins` (default; device overwritten), `device-wins` (device kept; reported to CoreOne), `flag` (device kept; flagged). Delete policy: `flag` (default; report only), `delete` (also purge shadow), `restore` (recreate from shadow).
 
 ## Hard facts (verified on the real device, 2026-11-30)
 - Device `192.168.1.51:4370`, comm key is the STRING `"000000"` (not number 0).
@@ -18,6 +40,9 @@ Stateless passthrough: no DB, no cursors. Callers do `?since=` filtering and ded
   (uid u16, user_id 24s, status u8, ZK-time u32 at offset 27). ZK time = s%60, m, h, d%31+1, mo%12+1, year+2000.
   Used only to cross-check the worker output.
 - Device allows effectively one session: ONE worker per device, serialized calls.
+- `GetDeviceStatus` codes verified: 2 (users), 3 (fingerprints), 5 (op logs), 6 (attendance), 7/8/9 (capacities).
+- User disabling (`enabled=false`) is set on the device but firmware actually refusing a punch from a disabled user is NOT verified.
+- Fingerprint template reads/writes remain unverified on hardware.
 
 ## Worker protocol (JSON lines, UTF-8, one object per line, stdin -> worker, stdout <- worker)
 Worker logs to stderr only. On start it prints `{"event":"ready","pid":N}`.
@@ -42,11 +67,43 @@ Error codes: `COM_ERROR`, `UNKNOWN_METHOD`, `BAD_REQUEST`, `NOT_CONNECTED`, `INT
 
 Worker env: `ZKPWD` (comm key string, passed through to the proxy), `ZKB_SDK_DIR` (dir with the SDK DLLs, registered at start).
 
-## Server configuration (all via env; nothing hardcoded; defaults in ONE module `server/src/config.ts`)
+## Server configuration
+
+All via `config/zk-bridge.yaml` YAML sections or env vars; nothing hardcoded. Defaults in `server/src/config.ts` and `server/src/bridge-config.ts`.
+
+**YAML structure:**
+```yaml
+coreone:
+  url: https://...
+  nodeId: bridge-id
+  secret: shared-secret
+  syncEvery: 60s
+  fullReconcileEvery: 15m
+
+server:
+  host: 127.0.0.1
+  port: 8080
+  logLevel: info
+  allowDestructive: false
+
+defaults:
+  port: 4370
+  timezone: Asia/Kolkata
+  onConflict: coreone-wins
+  onDeviceDelete: flag
+
+devices:
+  - id: 1
+    host: 192.168.1.51
+    commKey: "000000"
+```
+
+**Env fallback (legacy; used if zk-bridge.yaml is absent):**
+
 | env | default | meaning |
 |---|---|---|
 | `ZKB_HOST` / `ZKB_PORT` | `0.0.0.0` / `8080` | listen |
-| `ZKB_DEVICES_FILE` | `/config/devices.yaml` | device registry |
+| `ZKB_DEVICES_FILE` | `/config/devices.yaml` | device registry (legacy) |
 | `ZKB_API_KEYS` | (required) | JSON `[{"name":"corone","key":"...","scopes":["read","write"]}]`, or `ZKB_API_KEYS_FILE` path |
 | `ZKB_WORKER_CMD` | `wine64 /app/worker/zkworker.exe` | argv string used to spawn one worker; tests use a fake |
 | `ZKB_SDK_DIR` | `/sdk` | SDK DLLs mount |
@@ -55,17 +112,15 @@ Worker env: `ZKPWD` (comm key string, passed through to the proxy), `ZKB_SDK_DIR
 | `ZKB_REQUEST_TIMEOUT_MS` | `30000` | per call |
 | `ZKB_ALLOW_DESTRUCTIVE` | `false` | enables clear/delete/format class routes |
 | `ZKB_LOG_LEVEL` | `info` | pino level |
+| `ZKB_PUSH_*` | (see PUSH.md) | push settings; off if `ZKB_PUSH_URL` unset |
 
-`devices.yaml`:
-```yaml
-devices:
-  - id: front-door          # url-safe, unique
-    host: 192.168.1.51
-    port: 4370              # optional, default 4370
-    commKeyEnv: ZKB_KEY_FRONT_DOOR   # NAME of env var holding the key string; key never in the file
-    timezone: Asia/Kolkata  # IANA; punches have no tz on the wire
-    machineNumber: 1        # optional, default 1
-```
+**CoreOne endpoints** (all outbound HTTPS, HMAC-SHA256 signed):
+- `POST /hardware/v1/bridge/sync` – Report users + changes; get desired set
+- `GET /hardware/v1/bridge/commands?serial=&limit=` – Fetch pending commands
+- `POST /hardware/v1/bridge/commands/{id}/result` – Report command outcome
+- `POST /hardware/v1/bridge/heartbeat` – Send health status
+
+Auth headers all endpoints: `X-ZKB-Node`, `X-ZKB-Timestamp`, `X-ZKB-Signature` (see docs/COREONE-RECEIVER.md).
 
 ## REST conventions
 - Base `/v1`. JSON only. Errors `application/problem+json` (RFC 9457) with `type,title,status,detail,instance`.
@@ -86,8 +141,10 @@ ending with `ret:false`. First `("2",1,255,2026,11,30,18,3,0,0)`; last `("1",1,2
 Loop-end signal = `ret:false`. Notes: the DLLs must sit next to `zkworker.exe` (Windows DLL search); `inOutMode` is 255 on this model.
 
 ## Status (2026-11-30)
+
 - Pool: spawns one worker per device, runs `Connect_Net(host, port)` once per spawn, serializes calls, kills the worker on a call timeout, sends `Disconnect` before an idle shutdown.
 - Routes live in `server/src/routes/resources.ts` (single source of truth; `docs/ROUTES.md` is generated by `npm run docs:routes`).
-- Verified on the real MB20 through the Docker image: status, info, time get/set, users list/get/create/update/delete, attendance (since/until/paging), operation logs.
-- NOT verified on hardware: restart, attendance-clear, enable/disable, fingerprint templates, door settings.
+- Sync loop: pulls from `server/src/sync/syncer.ts`.
+- Verified on the real MB20 through the Docker image: status, info, time get/set, users list/get/create/update/delete, attendance (since/until/paging), operation logs, two-way sync (read-only integration test only; full two-way not yet end-to-end tested on hardware).
+- NOT verified on hardware: restart, attendance-clear, enable/disable, fingerprint templates, door settings, firmware enforcement of `enabled=false` on punch verification.
 - Device quirk: `SSR_GetUserInfo` reads a cache refreshed only by `ReadAllUserID` (the routes call it first).

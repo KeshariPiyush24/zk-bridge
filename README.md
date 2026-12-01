@@ -36,27 +36,46 @@ Destructive routes (clear attendance, delete user, restart) are **off by default
 
 ## Configuration
 
-Everything is an environment variable (defaults in `server/src/config.ts`). Devices live in a YAML file; comm keys are only ever read from env vars.
+Unified config file: `config/zk-bridge.yaml` (or `ZKB_CONFIG_FILE` env override) holds `coreone:` (optional sync), `server:`, `defaults:`, and `devices:` sections. Durations are written as `30s`, `5m`, `15m`. Env vars override YAML; `${ENV_NAME}` substituted in strings. Device IDs can be numeric. Legacy two-file setup (`devices.yaml` + env vars) still works as fallback when the YAML file is absent.
 
 ```yaml
-# config/devices.yaml
+# config/zk-bridge.yaml
+coreone:
+  url: https://api.coreone.app/hardware/v1/bridge
+  nodeId: shop-12-bridge
+  secret: ${ZKB_BRIDGE_SECRET}
+  syncEvery: 60s
+  fullReconcileEvery: 15m
+
+server:
+  host: 127.0.0.1
+  port: 8080
+  logLevel: info
+  allowDestructive: false
+
+defaults:
+  port: 4370
+  timezone: Asia/Kolkata
+  onConflict: coreone-wins
+  onDeviceDelete: flag
+
 devices:
-  - id: front-door
-    host: 192.168.1.51        # IPv4 or hostname
-    port: 4370
-    commKeyEnv: ZKB_KEY_FRONT_DOOR   # name of the env var holding the key STRING, e.g. 000000
-    timezone: Asia/Kolkata
-    machineNumber: 1
+  - id: 1
+    host: 192.168.1.51
+    commKey: "000000"
+    tag: front-door
+  - id: 2
+    host: 192.168.1.60
+    commKeyEnv: ZKB_KEY_DEVICE_2
+    timezone: Asia/Dubai
 ```
 
 | Variable | Meaning |
 |---|---|
 | `ZKB_API_KEYS` | JSON array of `{name, key, scopes}` (or `ZKB_API_KEYS_FILE`) |
-| `ZKB_DEVICES_FILE` | path to the YAML above |
-| `ZKB_HOST` / `ZKB_PORT` | listen address (Windows install uses `127.0.0.1`) |
-| `ZKB_WORKER_CMD` / `ZKB_SDK_DIR` | worker executable (double quotes allowed for paths with spaces) and SDK folder |
+| `ZKB_HOST` / `ZKB_PORT` | listen address (default `0.0.0.0` / `8080`) |
 | `ZKB_ALLOW_DESTRUCTIVE` | gate for destructive routes (default `false`) |
-| `ZKB_PUSH_*` | push settings, see [docs/PUSH.md](docs/PUSH.md) |
+| `ZKB_PUSH_*` | push settings; off unless `ZKB_PUSH_URL` is set (see `docs/PUSH.md`) |
 
 ## Develop
 

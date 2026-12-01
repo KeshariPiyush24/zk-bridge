@@ -56,7 +56,7 @@ cp "$WORK/package.json" "$BUNDLE/app/package.json"
 cp "$NODE_EXE" "$BUNDLE/runtime/node.exe"
 cp "$WORK/zkworker.exe" "$WORK/ZKEMCrypto.proxy.dll" "$BUNDLE/bin/"
 cp -R "$ROOT/sdk"/*.dll "$BUNDLE/sdk/"
-cp "$ROOT/windows/zk-bridge.env.example" "$ROOT/config/devices.example.yaml" "$BUNDLE/config/"
+cp "$ROOT/windows/zk-bridge.env.example" "$ROOT/config/devices.example.yaml" "$ROOT/config/zk-bridge.example.yaml" "$BUNDLE/config/"
 cp "$ROOT"/windows/{lib,install,uninstall,run,status,restart}.ps1 "$BUNDLE/scripts/"
 cp "$ROOT/windows/README-WINDOWS.txt" "$BUNDLE/README-WINDOWS.txt"
 cp "$ROOT/docs/WINDOWS.md" "$ROOT/docs/PUSH.md" "$BUNDLE/"
@@ -66,12 +66,13 @@ echo "[6/6] zip"
 ZIP="$DIST/zk-bridge-windows-x64.zip"
 unzip -l "$ZIP" | grep -E ' zk-bridge/(scripts|runtime|bin|config)/[^/]+$| zk-bridge/[^/]+$| zk-bridge/app/(package.json|dist/index.js)$'
 # every file install.ps1 requires must be in the zip
-for f in zk-bridge/app/dist/index.js zk-bridge/runtime/node.exe zk-bridge/bin/zkworker.exe zk-bridge/bin/ZKEMCrypto.proxy.dll zk-bridge/config/zk-bridge.env.example zk-bridge/config/devices.example.yaml zk-bridge/scripts/{lib,install,uninstall,run,status,restart}.ps1; do
+for f in zk-bridge/app/dist/index.js zk-bridge/runtime/node.exe zk-bridge/bin/zkworker.exe zk-bridge/bin/ZKEMCrypto.proxy.dll zk-bridge/config/zk-bridge.env.example zk-bridge/config/devices.example.yaml zk-bridge/config/zk-bridge.example.yaml zk-bridge/scripts/{lib,install,uninstall,run,status,restart}.ps1; do
   unzip -l "$ZIP" "$f" >/dev/null || { echo "ERROR: $f missing from the zip"; exit 1; }
 done
-# Verify SDK is included
-unzip -l "$ZIP" | grep -qE 'zk-bridge/sdk/zkemkeeper\.dll' || { echo "ERROR: zkemkeeper.dll missing from the bundle"; exit 1; }
-# Verify no .mdb files leaked in
-if unzip -l "$ZIP" | grep -qiE '\.mdb'; then echo "ERROR: database files leaked into the bundle"; exit 1; fi
+# Checks read a captured listing: `unzip -l | grep -q` under pipefail reports failure when grep exits early (SIGPIPE),
+# which made the SDK check fail on a correct zip and would let the .mdb check pass on a leaky one.
+LISTING=$(unzip -l "$ZIP")
+grep -qE 'zk-bridge/sdk/zkemkeeper\.dll' <<<"$LISTING" || { echo "ERROR: zkemkeeper.dll missing from the bundle"; exit 1; }
+if grep -qiE '\.mdb' <<<"$LISTING"; then echo "ERROR: database files leaked into the bundle"; exit 1; fi
 echo
 echo "OK  $ZIP  ($(du -h "$ZIP" | awk '{print $1}'), sha256 $(sha256 "$ZIP"))"

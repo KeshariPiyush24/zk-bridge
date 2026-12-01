@@ -60,9 +60,90 @@ The draft recommends `devices.config.zkbSecret`. That JSON is returned by the de
 - `employeeNumber` must be numeric (`parseEmployeeNumber`); non-numeric enroll numbers are unmatchable and counted as `NON_NUMERIC_USER_ID`, as in the ADMS path (`adms.service.ts:75-99`).
 - Scans more than 15 minutes in the future are dropped as `FUTURE_TIME` (`attendance-domain.service.ts:67`), so keep the Dell's and the device's clocks right.
 
----
+The bridge posts to `POST /hardware/v1/bridge/sync` with a JSON body:
 
-## 1. Device and Tenant Identification
+```json
+{
+  "schema": "zk-bridge.sync.v1",
+  "device": {
+    "serial": "EUF7262500190",
+    "tag": "front-door",
+    "localId": "device-1",
+    "firmware": "unknown"
+  },
+  "knownRevision": 42,
+  "users": [
+    {
+      "enrollNumber": "1",
+      "name": "John Doe",
+      "privilege": 0,
+      "enabled": true,
+      "cardNumber": "ABC123"
+    }
+  ],
+  "changes": [
+    {
+      "enrollNumber": "1",
+      "type": "added",
+      "user": {
+        "enrollNumber": "1",
+        "name": "John Doe",
+        "privilege": 0,
+        "enabled": true,
+        "cardNumber": "ABC123"
+      }
+    },
+    {
+      "enrollNumber": "2",
+      "type": "removed"
+    }
+  ]
+}
+```
+
+**Field definitions:**
+- `schema`: Literal `"zk-bridge.sync.v1"` for version tracking.
+- `device.serial`: Hardware serial number (the lookup key to resolve to `devices.id` in CoreOne).
+- `device.tag`: Human-readable label (for audit/UI).
+- `device.localId`: Bridge-local device ID (the bridge's internal identifier).
+- `device.firmware`: Firmware version (currently set to `"unknown"`; to be populated in future).
+- `knownRevision`: The revision number from CoreOne's last response (or `null` on first sync after shadow loss). CoreOne increments this to track sync state changes.
+- `users`: Array of all currently enrolled users on the device (complete current state, not delta).
+- `users[i].enrollNumber`: The user's enroll number (string, max 20 chars, often numeric).
+- `users[i].name`: The user's name (string, max 255 chars).
+- `users[i].privilege`: Privilege level (integer, typically 0–3).
+- `users[i].enabled`: Whether the user is active (`true`) or disabled (`false`).
+- `users[i].cardNumber`: Optional card/badge number associated with the user.
+- `changes`: Array of detected changes since last sync.
+- `changes[i].type`: One of `"added"` (new on device), `"updated"` (changed on device), `"removed"` (deleted on device).
+- `changes[i].user`: Full user record (included only if `type` is `"added"` or `"updated"`; omitted for `"removed"`).
+
+**Response (POST /hardware/v1/bridge/sync):**
+
+```json
+{
+  "unchanged": false,
+  "revision": 43,
+  "desired": [
+    {
+      "enrollNumber": "1",
+      "name": "John Doe",
+      "privilege": 0,
+      "enabled": true,
+      "cardNumber": "ABC123",
+      "state": "present"
+    }
+  ],
+  "unclaimed": ["enroll-123", "enroll-456"]
+}
+```
+
+**Response field definitions:**
+- `unchanged`: If `true`, the desired set has not changed and the bridge should skip writing to the device (optimization).
+- `revision`: The new revision number for the bridge to store and report in the next sync.
+- `desired`: Array of users CoreOne wants on the device (after reconciliation with employees and policies).
+- `desired[i].state`: Either `"present"` (user should be enabled) or `"disabled"` (user should be disabled on device; `enabled=false`).
+- `unclaimed`: Array of enroll numbers that are on the device but do not match any CoreOne employee. The bridge marks these in its shadow as unclaimed and reports the count in the heartbeat.
 
 ### How ADMS identifies device and tenant (serial_number lookup, soft-delete)
 
