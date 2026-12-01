@@ -157,5 +157,5 @@ Write-Host "  + Firewall rules" -ForegroundColor Gray
 Write-Host "  + Network settings" -ForegroundColor Gray
 Write-Host "  + System PATH" -ForegroundColor Gray
 Write-Host ""
-Write-Host "To reinstall: .\scripts\install.ps1 -SdkSource <path>" -ForegroundColor Gray
+Write-Host "To reinstall: .\scripts\install.ps1   (add -SdkSource <path> only for a custom SDK copy)" -ForegroundColor Gray
 Write-Host ""

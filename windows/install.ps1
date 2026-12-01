@@ -81,9 +81,6 @@ $reuseInstalledSdk = ($SdkSource -ieq $sdkDir)
 foreach ($f in @('zkemkeeper.dll', 'ZKEMCrypto.dll')) {
     if (-not (Test-Path -LiteralPath (Join-Path $SdkSource $f))) { Fail "SdkSource has no $f" }
 }
-if ($reuseInstalledSdk -and -not (Test-Path -LiteralPath (Join-Path $sdkDir 'ZKEMCrypto_real.dll'))) {
-    Fail "sdk\ZKEMCrypto_real.dll is missing; point -SdkSource at the original vendor DLL folder."
-}
 # Only zkemkeeper.dll MUST be 64-bit; the bundle has mixed-arch DLLs (some are 32-bit helpers).
 # Our worker loads only zkemkeeper.dll; the x64 process cannot directly load x86 DLLs.
 if (-not (Test-Pe64 (Join-Path $SdkSource 'zkemkeeper.dll'))) {
@@ -105,16 +102,26 @@ Start-Sleep -Seconds 2
 
 # --- stage the SDK -----------------------------------------------------------------------------
 Step "Staging SDK into $sdkDir"
+$proxySrc = Join-Path $InstallDir 'bin\ZKEMCrypto.proxy.dll'
+$sdkCrypto = Join-Path $sdkDir 'ZKEMCrypto.dll'
+$realCrypto = Join-Path $sdkDir 'ZKEMCrypto_real.dll'
 if (-not $reuseInstalledSdk) {
     Get-ChildItem -LiteralPath $SdkSource -Filter '*.dll' -File | Copy-Item -Destination $sdkDir -Force
-    # the vendor ZKEMCrypto.dll is kept as ZKEMCrypto_real.dll; our proxy takes its place (it applies the string comm key)
-    Move-Item -LiteralPath (Join-Path $sdkDir 'ZKEMCrypto.dll') -Destination (Join-Path $sdkDir 'ZKEMCrypto_real.dll') -Force
 }
-Copy-Item -LiteralPath (Join-Path $InstallDir 'bin\ZKEMCrypto.proxy.dll') -Destination (Join-Path $sdkDir 'ZKEMCrypto.dll') -Force
+$proxyHash = (Get-FileHash -LiteralPath $proxySrc -Algorithm SHA256).Hash
+# the vendor ZKEMCrypto.dll is kept as ZKEMCrypto_real.dll; our proxy takes its place (it applies the string comm key)
+if ((Get-FileHash -LiteralPath $sdkCrypto -Algorithm SHA256).Hash -eq $proxyHash) {
+    # already our proxy (re-install over an installed copy): the vendor original must still be next to it
+    if (-not (Test-Path -LiteralPath $realCrypto)) {
+        Fail "sdk\ZKEMCrypto.dll is our proxy but sdk\ZKEMCrypto_real.dll is gone; re-unzip the bundle or pass -SdkSource <vendor DLL folder>."
+    }
+} else {
+    Move-Item -LiteralPath $sdkCrypto -Destination $realCrypto -Force
+}
+Copy-Item -LiteralPath $proxySrc -Destination $sdkCrypto -Force
 Copy-Item -LiteralPath (Join-Path $InstallDir 'bin\zkworker.exe') -Destination (Join-Path $sdkDir 'zkworker.exe') -Force
-$h1 = (Get-FileHash -LiteralPath (Join-Path $InstallDir 'bin\ZKEMCrypto.proxy.dll') -Algorithm SHA256).Hash
-$h2 = (Get-FileHash -LiteralPath (Join-Path $sdkDir 'ZKEMCrypto.dll') -Algorithm SHA256).Hash
-if ($h1 -ne $h2) { Fail "proxy DLL was not installed correctly (hash mismatch)." }
+$h2 = (Get-FileHash -LiteralPath $sdkCrypto -Algorithm SHA256).Hash
+if ($proxyHash -ne $h2) { Fail "proxy DLL was not installed correctly (hash mismatch)." }
 Ok "proxy installed as ZKEMCrypto.dll (vendor original kept as ZKEMCrypto_real.dll)"
 
 # --- COM registration --------------------------------------------------------------------------
