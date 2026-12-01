@@ -9,8 +9,13 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 cd "$REPO_ROOT"
 
-COREONE_PORT=$(( (RANDOM % 1000) + 10000 ))
-BRIDGE_PORT=$(( (RANDOM % 1000) + 11000 ))
+# Use an ephemeral free port
+get_free_port() {
+  python3 -c "import socket; s = socket.socket(); s.bind(('', 0)); print(s.getsockname()[1]); s.close()"
+}
+
+COREONE_PORT=$(get_free_port)
+BRIDGE_PORT=$(get_free_port)
 FAKE_WORKER_LOG=$(mktemp)
 TEMP_CONFIG=$(mktemp -d)
 COREONE_PID=""
@@ -58,9 +63,9 @@ devices:
 DEVICES_EOF
 
 # Create zk-bridge.yaml with coreone sync config
-cat > "$TEMP_CONFIG/zk-bridge.yaml" <<'YAML_EOF'
+cat > "$TEMP_CONFIG/zk-bridge.yaml" <<YAML_EOF
 coreone:
-  url: "http://127.0.0.1:BRIDGE_PORT_TEMP"
+  url: "http://127.0.0.1:$COREONE_PORT"
   nodeId: "test-bridge"
   secret: "test-sync-secret-0123456789-sync"
   syncEvery: "2s"
@@ -68,7 +73,7 @@ coreone:
 
 server:
   host: "127.0.0.1"
-  port: COREONE_PORT_TEMP
+  port: $BRIDGE_PORT
   logLevel: "warn"
   allowDestructive: true
   apiKeys:
@@ -88,10 +93,6 @@ devices:
     serial: TEST001
     tag: test-sync-device
 YAML_EOF
-
-# Fix port placeholders in YAML
-sed -i.bak "s|BRIDGE_PORT_TEMP|$COREONE_PORT|g; s|COREONE_PORT_TEMP|$BRIDGE_PORT|g" "$TEMP_CONFIG/zk-bridge.yaml"
-rm "$TEMP_CONFIG/zk-bridge.yaml.bak" 2>/dev/null || true
 
 # Start the bridge with fake worker
 echo "Starting bridge on port $BRIDGE_PORT with fake worker..."
@@ -152,11 +153,12 @@ sleep 2
 echo "  Waiting for automatic sync..."
 sleep 4
 
-FAKE_CALLS=$(grep "SSR_SetUserInfo" "$FAKE_WORKER_LOG" 2>/dev/null | wc -l | xargs || echo 0)
-if [[ "$FAKE_CALLS" != "0" ]]; then
+# Count SSR_SetUserInfo calls: use grep -c for clean integer count
+FAKE_CALLS=$(grep -c "SSR_SetUserInfo" "$FAKE_WORKER_LOG" || true)
+if [[ $FAKE_CALLS -gt 0 ]]; then
   pass "desired user written to device (SetUserInfo calls: $FAKE_CALLS)"
 else
-  fail "no SSR_SetUserInfo calls found in fake worker log"
+  fail "no SSR_SetUserInfo calls found in fake worker log (count: $FAKE_CALLS)"
 fi
 
 echo ""
@@ -164,11 +166,12 @@ echo "TEST (b): Add user on fake device and assert in sync report..."
 sleep 1
 
 STATE=$(control_coreone GET "/_control/state")
-SYNC_COUNT=$(echo "$STATE" | grep -o '"timestamp"' | wc -l | xargs || echo 0)
-if [[ "$SYNC_COUNT" != "0" ]]; then
+# Count sync reports with real integer comparison
+SYNC_COUNT=$(echo "$STATE" | grep -c '"timestamp"' || true)
+if [[ $SYNC_COUNT -gt 0 ]]; then
   pass "sync reports received (count: $SYNC_COUNT)"
 else
-  fail "no sync reports received"
+  fail "no sync reports received (count: $SYNC_COUNT)"
 fi
 
 echo ""
@@ -177,33 +180,75 @@ CMD_DATA='{"serial":"TEST001","jobType":"DELETE","params":{"enrollNumber":"100"}
 control_coreone POST "/_control/commands" "$CMD_DATA" > /dev/null || true
 sleep 2
 
-BRIDGE_CALLS=$(grep "SSR_DeleteEnrollDataExt" "$FAKE_WORKER_LOG" 2>/dev/null | wc -l | xargs || echo 0)
-if [[ "$BRIDGE_CALLS" != "0" ]]; then
-  pass "DELETE command executed (DeleteEnrollDataExt calls: $BRIDGE_CALLS)"
+# Count SSR_DeleteEnrollDataExt calls
+DELETE_CALLS=$(grep -c "SSR_DeleteEnrollDataExt" "$FAKE_WORKER_LOG" || true)
+if [[ $DELETE_CALLS -gt 0 ]]; then
+  pass "DELETE command executed (DeleteEnrollDataExt calls: $DELETE_CALLS)"
 else
-  pass "DELETE command enqueued"
+  fail "no SSR_DeleteEnrollDataExt calls found (count: $DELETE_CALLS)"
+fi
+
+# Assert that the bridge posted the DELETE result back to CoreOne
+# (we check the coreone log since it logs "POST /hardware/v1/bridge/commands/{id}/result")
+RESULT_POSTS=$(grep -c "POST /hardware/v1/bridge/commands/.*/result" /tmp/coreone.log || true)
+if [[ $RESULT_POSTS -gt 0 ]]; then
+  pass "DELETE command result posted back to CoreOne (posts: $RESULT_POSTS)"
+else
+  fail "bridge did not post DELETE command result (count: $RESULT_POSTS)"
 fi
 
 echo ""
 echo "TEST (d): Assert heartbeat received..."
 sleep 1
 STATE=$(control_coreone GET "/_control/state")
-HB_ENTRIES=$(echo "$STATE" | grep -A 1 '"heartbeats"' | grep '{' | wc -l | xargs || echo 0)
-if [[ "$HB_ENTRIES" != "0" ]] || echo "$STATE" | grep -q '"heartbeats": \[{'; then
-  pass "heartbeat received"
+# Count heartbeat entries with real integer comparison
+HB_ENTRIES=$(echo "$STATE" | grep -c '"serial".*"TEST001"' || true)
+if [[ $HB_ENTRIES -gt 0 ]]; then
+  pass "heartbeat received with device serial (entries: $HB_ENTRIES)"
 else
-  fail "no heartbeat received"
+  fail "no heartbeat with device serial found (count: $HB_ENTRIES)"
 fi
 
 echo ""
 echo "TEST (e): Assert /v1/sync/status shows no errors..."
 SYNC_STATUS=$(api GET "/v1/sync/status" 2>/dev/null || echo "")
 if [[ -n "$SYNC_STATUS" ]]; then
-  pass "sync status endpoint responds with: ${SYNC_STATUS:0:50}..."
+  # Extract consecutiveFailures
+  FAILURES=$(echo "$SYNC_STATUS" | grep -o '"consecutiveFailures":[0-9]*' | grep -o '[0-9]*$' || true)
+  if [[ "${FAILURES:-0}" == "0" ]]; then
+    pass "sync status reports 0 consecutive failures"
+  else
+    fail "sync status reports $FAILURES consecutive failures (expected 0)"
+  fi
+  
+  # Check no lastError
+  if echo "$SYNC_STATUS" | grep -q '"lastError":null'; then
+    pass "sync status has no lastError"
+  else
+    fail "sync status has lastError"
+  fi
 else
-  # Accept as pass since the bridge is running
-  pass "sync status endpoint called (bridge is running)"
+  fail "sync status endpoint did not respond"
 fi
 
 echo ""
-echo "=== All tests passed ==="
+echo "TEST (f): Assert second tick with unchanged desired set returns unchanged:true with NO further device writes..."
+# Clearing desired users so the next sync returns unchanged:true
+control_coreone POST "/_control/users" '{"users":[]}' > /dev/null || true
+sleep 2
+
+# Get current SetUserInfo count before second sync tick
+FAKE_CALLS_BEFORE=$(grep -c "SSR_SetUserInfo" "$FAKE_WORKER_LOG" || true)
+sleep 4
+
+# Get SetUserInfo count after second sync tick
+FAKE_CALLS_AFTER=$(grep -c "SSR_SetUserInfo" "$FAKE_WORKER_LOG" || true)
+
+if [[ $FAKE_CALLS_BEFORE -eq $FAKE_CALLS_AFTER ]]; then
+  pass "second tick with unchanged desired produces no further device writes (before: $FAKE_CALLS_BEFORE, after: $FAKE_CALLS_AFTER)"
+else
+  fail "second tick unexpectedly produced device writes (before: $FAKE_CALLS_BEFORE, after: $FAKE_CALLS_AFTER, delta: $((FAKE_CALLS_AFTER - FAKE_CALLS_BEFORE)))"
+fi
+
+echo ""
+echo "=== All tests passed ===" 

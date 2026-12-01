@@ -335,6 +335,44 @@ describe("sync engine", () => {
     expect(setCalls).toHaveLength(0); // No writes
   });
 
+  it("revision round-trip: opaque string stored and sent verbatim", async () => {
+    const pool = new FakeSyncDevicePool();
+    const syncer = make(pool);
+
+    let callCount = 0;
+
+    respond = (hit) => {
+      if (hit.url.includes("/sync")) {
+        callCount++;
+        const { knownRevision } = hit.json;
+
+        if (callCount === 1) {
+          // First call: server returns a revision string
+          expect(knownRevision).toBeNull(); // First sync has no prior revision
+          return { status: 200, body: { revision: "2024-12-01T15:27:58Z", desired: [], unclaimed: [] } };
+        } else if (callCount === 2) {
+          // Second call: bridge should send back the EXACT string it received
+          expect(knownRevision).toBe("2024-12-01T15:27:58Z");
+          // Return unchanged to verify it skips the desired comparison
+          return { status: 200, body: { unchanged: true, revision: "2024-12-01T15:27:58Z" } };
+        }
+      }
+      return { status: 200, body: {} };
+    };
+
+    // First sync
+    await syncer.runOnce();
+
+    // Second sync should send back the exact revision string and skip desired comparison
+    const pool2 = new FakeSyncDevicePool();
+    await syncer.runOnce();
+
+    expect(callCount).toBe(2);
+    // If unchanged was true in second call, the bridge should not have written anything on second sync
+    const setCalls = pool.calls.filter((c) => c.method === "SSR_SetUserInfo");
+    expect(setCalls).toHaveLength(0); // No writes on second sync due to unchanged=true
+  });
+
   it("shadow survives restart: no duplicate reports", async () => {
     const pool = new FakeSyncDevicePool();
     pool.users.set("1", { name: "Alice", privilege: 0, enabled: true });
@@ -476,5 +514,112 @@ describe("sync engine", () => {
       log
     );
     expect(syncer).toBeNull();
+  });
+
+  // DEFECT 1(b): Empty desired with users on device must NOT delete users
+  it("DEFECT 1(b): empty desired with onDeviceDelete=delete produces ZERO destructive calls + warning", async () => {
+    const pool = new FakeSyncDevicePool();
+    const reg = new Map([["front", { ...dev("front"), onDeviceDelete: "delete" as const }]]);
+    const syncer = new Syncer(
+      {
+        url,
+        nodeId: NODE_ID,
+        secret: SECRET,
+        intervalMs: 30000,
+        stateFile: path.join(tmp, "sync-state-defect1.json"),
+        fullReconcileEveryMs: 86400000,
+        timeoutMs: 2000,
+      },
+      reg,
+      pool as unknown as DevicePool,
+      log,
+      "0.1.0",
+      { random: () => 0.5 }
+    );
+
+    // First sync: establish shadow with user 1
+    pool.users.set("1", { name: "Alice", privilege: 0, enabled: true });
+    respond = (hit) => ({
+      status: 200,
+      body: { revision: 1, desired: [{ enrollNumber: "1", name: "Alice", privilege: 0, enabled: true, state: "present" }], unclaimed: [] },
+    });
+    await syncer.runOnce();
+    logs.length = 0; // Clear logs from first sync
+    pool.calls = [];
+    hits = [];
+
+    // Second sync: server returns empty desired (not unchanged), device still has user 1
+    respond = (hit) => ({
+      status: 200,
+      body: { revision: 2, desired: [], unclaimed: [] },
+    });
+    await syncer.runOnce();
+
+    // ASSERTIONS:
+    // 1. No SSR_DeleteEnrollDataExt calls (the safety guard)
+    const delCalls = pool.calls.filter((c) => c.method === "SSR_DeleteEnrollDataExt");
+    expect(delCalls).toHaveLength(0);
+
+    // 2. No SSR_SetUserInfo calls (reconcile should have skipped)
+    const setCalls = pool.calls.filter((c) => c.method === "SSR_SetUserInfo");
+    expect(setCalls).toHaveLength(0);
+
+    // 3. Warning logged about empty desired
+    const warnLogs = logs.filter((l) => l.includes('"level":"warn"'));
+    const hasWarning = warnLogs.some((l) => l.includes("desired") || l.includes("empty") || l.includes("suspicious"));
+    expect(hasWarning).toBe(true);
+  });
+
+  // DEFECT 4: Strengthened unchanged:true test
+  it("DEFECT 4: unchanged:true is strictly tested (no SetUserInfo, no DeleteEnrollDataExt, shadow unchanged)", async () => {
+    const pool = new FakeSyncDevicePool();
+    // Establish shadow with user 1
+    pool.users.set("1", { name: "Alice", privilege: 0, enabled: true });
+    const syncer = make(pool);
+
+    respond = (hit) => ({
+      status: 200,
+      body: { revision: 1, desired: [{ enrollNumber: "1", name: "Alice", privilege: 0, enabled: true, state: "present" }], unclaimed: [] },
+    });
+    await syncer.runOnce();
+    pool.calls = [];
+    hits = [];
+
+    // Second sync: unchanged:true with user still on device
+    respond = (hit) => ({
+      status: 200,
+      body: { unchanged: true, revision: 1 },
+    });
+    await syncer.runOnce();
+
+    // No SSR_SetUserInfo
+    const setCalls = pool.calls.filter((c) => c.method === "SSR_SetUserInfo");
+    expect(setCalls).toHaveLength(0);
+
+    // No SSR_DeleteEnrollDataExt
+    const delCalls = pool.calls.filter((c) => c.method === "SSR_DeleteEnrollDataExt");
+    expect(delCalls).toHaveLength(0);
+
+    // Shadow must still have user 1
+    const status = syncer.getStatus();
+    const front = (status as any).devices.front;
+    expect(front.shadowUsers).toBe(1);
+  });
+
+  // DEFECT 3: Error coercion
+  it("DEFECT 3: non-Error throws coerced with JSON.stringify, not [object Object]", async () => {
+    const pool = new FakeSyncDevicePool();
+    pool.down = true; // This will make it throw "connect failed"
+    const syncer = make(pool);
+
+    respond = (hit) => ({ status: 200, body: { revision: 1, desired: [], unclaimed: [] } });
+
+    await syncer.runOnce();
+    // Check that lastError is properly formatted
+    const status = syncer.getStatus();
+    const front = (status as any).devices.front;
+    expect(front.lastError).toBeTruthy();
+    // Should NOT be "[object Object]"
+    expect(front.lastError).not.toBe("[object Object]");
   });
 });

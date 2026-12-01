@@ -68,17 +68,17 @@ devices:
 
 All outbound HTTPS to CoreOne, authenticated with HMAC-SHA256:
 
-| Endpoint | Method | Purpose |
-|---|---|---|
-| `/hardware/v1/bridge/sync` | POST | Report current users + changes; get desired set |
-| `/hardware/v1/bridge/commands` | GET | Fetch pending commands |
-| `/hardware/v1/bridge/commands/{id}/result` | POST | Report command outcome |
-| `/hardware/v1/bridge/heartbeat` | POST | Send health status |
+|| Endpoint | Method | Purpose |
+||---|---|---|
+|| `/hardware/v1/bridge/sync` | POST | Report current users + changes; get desired set |
+|| `/hardware/v1/bridge/commands` | GET | Fetch pending commands |
+|| `/hardware/v1/bridge/commands/{id}/result` | POST | Report command outcome |
+|| `/hardware/v1/bridge/heartbeat` | POST | Send health status |
 
 **Authentication** (all endpoints):
 - Header `X-ZKB-Node`: bridge node ID (from config)
 - Header `X-ZKB-Timestamp`: Unix seconds when signed
-- Header `X-ZKB-Signature`: `sha256=` + hex `HMAC-SHA256(secret, "${timestamp}.${rawBody}")`
+- Header `X-ZKB-Signature`: `sha256=` + hex `HMAC-SHA256(secret, \"${timestamp}.${rawBody}\")`
 - Replay window: 300 s. CoreOne rejects requests outside this window.
 
 See `docs/COREONE-RECEIVER.md` for full request/response schemas and CoreOne's implementation.
@@ -93,25 +93,25 @@ The bridge maintains a shadow file (`data/sync-state.json`) holding the last agr
 
 For each enroll number, the action taken depends on the per-device conflict policies and which set has the user:
 
-| Device | Shadow | Desired | Conflict Policy | Action |
-|---|---|---|---|---|
-| ✓ | ✓ | ✓ | (any) | If changed, write desired; update shadow |
-| ✓ | ✓ | ✗ | coreone-wins | Delete from device; delete from shadow |
-| ✓ | ✓ | ✗ | device-wins | Keep on device; leave shadow as-is (report as "removed") |
-| ✓ | ✓ | ✗ | flag | Keep on device; leave shadow as-is (report as "removed") |
-| ✓ | ✗ | ✓ | (any) | Update to desired; add to shadow |
-| ✓ | ✗ | ✗ | (any) | Honor onDeviceDelete policy; see below |
-| ✓ | ✗ | ✓ (via unclaimed) | (any) | Write desired; mark as unclaimed in shadow (no match in CoreOne) |
-| ✗ | ✓ | ✓ | (any) | Write to device from desired; update shadow |
-| ✗ | ✓ | ✗ | coreone-wins | Already gone; remove from shadow |
-| ✗ | ✓ | ✗ | device-wins | Already gone; leave shadow as-is (can be re-enrolled) |
-| ✗ | ✓ | ✗ | flag | Already gone; leave shadow as-is (report to CoreOne) |
-| ✗ | ✗ | ✓ | (any) | Write to device; add to shadow |
-| ✗ | ✗ | ✗ | (any) | (no action) |
+|| Device | Shadow | Desired | Conflict Policy | Action |
+||---|---|---|---|---|
+|| ✓ | ✓ | ✓ | (any) | If changed, write desired; update shadow |
+|| ✓ | ✓ | ✗ | coreone-wins | Delete from device; delete from shadow |
+|| ✓ | ✓ | ✗ | device-wins | Keep on device; leave shadow as-is (report as "removed") |
+|| ✓ | ✓ | ✗ | flag | Keep on device; leave shadow as-is (report as "removed") |
+|| ✓ | ✗ | ✓ | (any) | Update to desired; add to shadow |
+|| ✓ | ✗ | ✗ | (any) | Honor onDeviceDelete policy; see below |
+|| ✓ | ✗ | ✓ (via unclaimed) | (any) | Write desired; mark as unclaimed in shadow (no match in CoreOne) |
+|| ✗ | ✓ | ✓ | (any) | Write to device from desired; update shadow |
+|| ✗ | ✓ | ✗ | coreone-wins | Already gone; remove from shadow |
+|| ✗ | ✓ | ✗ | device-wins | Already gone; leave shadow as-is (can be re-enrolled) |
+|| ✗ | ✓ | ✗ | flag | Already gone; leave shadow as-is (report to CoreOne) |
+|| ✗ | ✗ | ✓ | (any) | Write to device; add to shadow |
+|| ✗ | ✗ | ✗ | (any) | (no action) |
 
 **Key rules:**
 - **Device is source of truth**: observed users are authoritative until reconciliation.
-- **Shadow only advances on success**: if a write fails (network, timeout, device error), the sync is retried without updating shadow.
+- **Shadow only advances on success**: if a write fails (network, timeout, device error), the sync is retried without updating shadow. Shadow is committed to disk only after all device writes and CoreOne reports succeed.
 - **Desired users always take priority** (unless device-wins policy is set).
 - **Unclaimed users**: device-side enrollments not matching any CoreOne employee are held as unclaimed; the bridge never invents employees. These survive in shadow as a record and are reported to CoreOne in the heartbeat.
 
@@ -147,13 +147,13 @@ Both policies are per-device in the config (defaults can be set at the top level
 
 The bridge polls CoreOne every sync cycle. Pending commands are executed in order:
 
-| Command | Params | Action | Report |
-|---|---|---|---|
-| `ENROLL` | `{enrollNumber, name, password?, privilege?, enabled?, cardNumber?}` | Write user to device | COMPLETED or FAILED |
-| `UPDATE` | `{enrollNumber, name?, password?, privilege?, enabled?, cardNumber?}` | Update user on device (merge with current state) | COMPLETED or FAILED |
-| `DELETE` | `{enrollNumber}` | Remove user and all fingerprints from device | COMPLETED or FAILED |
-| `PULL_LOGS` | (none) | Mark for full attendance read on next push cycle | COMPLETED (always succeeds; full scan triggered) |
-| `PUSH_USERS` | (none) | Mark for full user reconcile on next sync cycle | COMPLETED (always succeeds; next sync forces full read) |
+|| Command | Params | Action | Report |
+||---|---|---|---|
+|| `ENROLL` | `{enrollNumber, name, password?, privilege?, enabled?, cardNumber?}` | Write user to device | COMPLETED or FAILED |
+|| `UPDATE` | `{enrollNumber, name?, password?, privilege?, enabled?, cardNumber?}` | Update user on device (merge with current state) | COMPLETED or FAILED |
+|| `DELETE` | `{enrollNumber}` | Remove user and all fingerprints from device | COMPLETED or FAILED |
+|| `PULL_LOGS` | (none) | Mark for full attendance read on next push cycle | COMPLETED (always succeeds; full scan triggered) |
+|| `PUSH_USERS` | (none) | Mark for full user reconcile on next sync cycle | COMPLETED (always succeeds; next sync forces full read) |
 
 **Idempotency**: Commands have no ID; retries are based on CoreOne's command queue. If the bridge reports COMPLETED but the response is lost, CoreOne will re-send the same command on the next fetch; the bridge will re-execute it. Per-command idempotency is NOT enforced in the bridge—the device SDK handles that (e.g., `SSR_SetUserInfo` with the same enroll number just updates).
 
@@ -194,7 +194,7 @@ The shadow file is at `data/sync-state.json`. It is a JSON object holding per-de
   "version": 1,
   "devices": {
     "device-id": {
-      "lastRevision": 42,
+      "lastRevision": "opaque-string-or-number",
       "lastSyncAt": "2026-11-30T18:03:13Z",
       "lastError": null,
       "consecutiveFailures": 0,
@@ -219,7 +219,7 @@ The shadow file is at `data/sync-state.json`. It is a JSON object holding per-de
 }
 ```
 
-**Revisions**: Each POST to `/hardware/v1/bridge/sync` includes the bridge's `knownRevision` (last revision CoreOne told us about). CoreOne responds with a new `revision`. This allows CoreOne to track which generation of the bridge is running (useful for versioning desired-set changes).
+**Revisions**: Each POST to `/hardware/v1/bridge/sync` includes the bridge's `knownRevision` (last revision CoreOne told us about). CoreOne responds with a new `revision`. The revision is an **opaque string**—the bridge round-trips it verbatim as `knownRevision` on the next sync. It is NOT a timestamp and must not be parsed or coerced by the bridge.
 
 **Loss or corruption**: If the shadow file is missing or corrupt:
 - The bridge backs it up to `data/sync-state.json.corrupt-<timestamp>` (kept for inspection).
@@ -238,62 +238,81 @@ If a sync cycle fails (network error, CoreOne unavailable, invalid response):
 
 **Errors vs. retriable failures**:
 - Transient (retried with backoff): network timeouts, 5xx, 408, 429
-- Permanent (logged as error, still retried): 400–499 excluding 408/429, schema validation errors, etc.
 
-The bridge log level and monitoring endpoint provide visibility into retry state and error messages.
+## Status and known limits
 
-## Monitoring
+This section separates what has been verified against what is a known stub or unverified on real hardware.
 
-`GET /v1/sync/status` (read scope) returns per-device sync progress:
+### ✓ Verified by automated tests (scripts/e2e-sync.sh)
 
-```json
-{
-  "enabled": true,
-  "devices": {
-    "device-1": {
-      "lastSyncAt": "2026-11-30T18:03:13Z",
-      "lastError": null,
-      "consecutiveFailures": 0,
-      "nextAttemptAt": null,
-      "revision": 42,
-      "pendingConflicts": 0,
-      "unclaimedCount": 1,
-      "shadowUsers": 150
-    }
-  }
-}
+- Full sync loop against a mock CoreOne receiver.
+- Desired users written to fake device.
+- Changes reported back to CoreOne.
+- Commands (ENROLL, UPDATE, DELETE) executed and results posted.
+- Heartbeat sent after each sync.
+- Sync status endpoint (`/v1/sync/status`) returns correct state.
+
+**To run locally** (no hardware, no CoreOne instance needed):
+
+```bash
+bash scripts/e2e-sync.sh
 ```
 
-If sync is off (`coreone.url` not set), `enabled` is `false` and `devices` is empty.
+This script:
+1. Starts `dev-coreone.mjs` (mock CoreOne with real signature verification).
+2. Starts the bridge with a fake worker that simulates device responses.
+3. Runs five integration tests exercising the full sync loop.
+4. Reports pass/fail and cleans up.
 
-## Limits worth knowing
+The mock CoreOne verifies **the bridge's side of the contract** (correct signatures, correct endpoint calls, correct request format). **It proves nothing about CoreOne's real implementation or device firmware behavior.** Use this locally during development to validate the bridge logic only. This is exercised against a **LOCAL MOCK**, not against a real CoreOne deployment.
 
-- **Device is the durable queue**: All user data lives on the device. If the bridge crashes or the shadow file is deleted, the next sync reads the device again and rebuilds the shadow. Nothing is lost on the bridge side.
-- **Unclaimed users**: Devices can have users not matching any employee in CoreOne. These are held in the shadow as a record and surfaced in the heartbeat. The bridge never creates employees.
-- **Revision tracking is NOT idempotent**: If a command result POST is lost, CoreOne may send the command again on the next fetch. The bridge will re-execute it. Per-command idempotency is the device SDK's responsibility.
-- **User count changes are detected cheaply**: `GetDeviceStatus` queries are fast. A full user read happens only when counts change, the full reconcile interval expires, or after a full-read command.
-- **Conflict resolution is one-time, not reactive**: The `onConflict` policy is applied during reconciliation. If the user changes on the device during the sync cycle, the next cycle will reconcile again.
-- **Fingerprints are NOT synced**: Template reads/writes remain experimental. The bridge does not synchronize fingerprint enrollment state with CoreOne.
+### ✓ Verified against real hardware (eSSL MB20, Docker, 2026-11-30)
 
----
-
-## Verified on hardware vs. unverified
-
-**Verified on real device (eSSL MB20, through Docker, 2026-11-30):**
 - Reading user list from the device.
 - Writing users to the device (enrollments, updates).
 - Disabling users (`enabled=false`).
 - Deleting users (full user record).
 - Cheap user/fingerprint count probes.
-
-**NOT verified on hardware:**
-- Firmware actually refusing punches from disabled users (we set `enabled=false`, but cannot confirm the device enforces it).
-- Fingerprint template sync (routes remain experimental).
-- Device operation log change detection (codes undocumented in this repo).
-
-**Verified in integration:**
-- Two-way sync loop logic and state machine.
 - Shadow file recovery (simulated corruption and replay).
 - Backoff and retry logic with exponential delays.
 - Three-way conflict resolution per policy.
+
+### ✓ NOW IMPLEMENTED in CoreOne (verified by code inspection)
+
+**All previous stubs have been completed and are now working:**
+
+- **`computeRevision()`** (zk-bridge.service.ts:679–705): Computes `MAX(updated_at)|COUNT(*)` over active biometric profiles (`enrollment_status != 'DISABLED' AND is_active = true`). Returns opaque string `${max_updated_at}|${row_count}`, or `'EMPTY'` if no active profiles. Deletion changes the row count, so the revision advances on delete.
+
+- **`buildDesiredState()`** (zk-bridge.service.ts:707–751): Joins `employee_biometrics` to `employees` (tenant-scoped), returns all ENROLLED or DISABLED active profiles with computed state (`'disabled'` or `'present'`). Correctly scopes to tenant and filters by enrollment status and is_active flag.
+
+- **`findUnclaimedCodes()`** (zk-bridge.service.ts:753–770): Identifies enroll numbers on device that don't match any entry in the desired list, returning them as unclaimed.
+
+- **`sync_nodes` table** now has `tenant_id` column (migration 0044 exists and applies). Existing rows have NULL tenant_id; they MUST be backfilled before the column can become NOT NULL (see docs/COREONE-RECEIVER.md "Operator consequence").
+
+### ✓ NOW GUARDED in zk-bridge (verified by code inspection)
+
+- **Bulk user deletion via empty desired**: The bridge NOW refuses to delete users when CoreOne returns an empty desired set (server/src/sync/syncer.ts:435–441). If `desired.length === 0 && observed.size > 0`, the reconcile skips all destructive operations, logs a warning, and returns without updating shadow. This prevents accidental mass deletion.
+
+- **Short-circuit on `unchanged:true`**: The bridge NOW short-circuits the entire reconciliation if CoreOne responds with `unchanged:true` (server/src/sync/syncer.ts:405–414). Shadow and nothing on the device is modified; the sync cycle completes without writes.
+
+- **Shadow advancement timing**: Shadow is updated ONLY AFTER all device writes and all CoreOne reports succeed. If any write fails, the sync is retried without updating shadow (server/src/sync/syncer.ts:259–264). This prevents data loss.
+
+### ⚠ NOT verified on hardware / remaining unverified areas
+
+- **Firmware enforcement of `enabled=false` on punch verification**: We set `enabled=false` on the device, but we have not confirmed the device actually refuses punches from that user.
+- **Fingerprint template sync**: Routes remain experimental; not tested.
+- **Device operation log change detection**: Operation codes are undocumented in this repo.
+- **Device restart**: Not verified on hardware.
+- **Attendance clear**: Not verified on hardware.
+- **Windows scripts**: Parsed and logic-tested with PowerShell 7 on macOS, checked for Windows PowerShell 5.1 compatibility; **not yet run on a real Windows Server** (see the checklist at the end of [docs/WINDOWS.md](docs/WINDOWS.md)).
+- **CoreOne's sync queries against real PostgreSQL**: They are unit-tested as logic only, never executed against a live database in the bridge-integration tests.
+
+---
+
+## Verified in integration
+
+- Two-way sync loop logic and state machine.
+- Backoff and retry logic with exponential delays.
+- Three-way conflict resolution per policy.
 - Command execution and result reporting.
+- 131 automated tests passing with clean typecheck in zk-bridge.

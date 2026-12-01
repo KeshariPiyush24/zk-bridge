@@ -44,7 +44,7 @@ interface ShadowUser extends UserRecord {
 }
 
 interface DeviceState {
-  lastRevision: number | null;
+  lastRevision: string | null;
   lastSyncAt: string | null;
   lastError: string | null;
   consecutiveFailures: number;
@@ -205,7 +205,7 @@ export class Syncer {
         st.nextAttemptAt = null;
       } catch (err: any) {
         st.consecutiveFailures += 1;
-        st.lastError = String(err?.message ?? err);
+        st.lastError = err instanceof Error ? err.message : JSON.stringify(err);
         const base = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** (st.consecutiveFailures - 1));
         const wait = Math.round(base * (0.8 + 0.4 * this.random()));
         st.nextAttemptAt = new Date(this.now() + wait).toISOString();
@@ -243,7 +243,7 @@ export class Syncer {
     st.lastFingerprintCount = fpCount;
 
     // Step d: sync with CoreOne and get desired set
-    const { changes, desired, unclaimed, revision } = await this.reportAndGetDesired(
+    const { changes, desired, unclaimed, revision, unchanged } = await this.reportAndGetDesired(
       device,
       st,
       observed,
@@ -251,7 +251,10 @@ export class Syncer {
     );
 
     // Step c: reconcile (write to device, update shadow)
-    await this.reconcile(device, c, st, observed, desired);
+    // DEFECT 1(a): Skip reconciliation if server responded with unchanged:true
+    if (!unchanged) {
+      await this.reconcile(device, c, st, observed, desired);
+    }
 
     // Update shadow after all writes succeeded
     st.lastRevision = revision;
@@ -303,7 +306,7 @@ export class Syncer {
     return users;
   }
 
-  private async reportAndGetDesired(
+  async reportAndGetDesired(
     device: Device,
     st: DeviceState,
     observed: Map<string, UserRecord>,
@@ -312,7 +315,8 @@ export class Syncer {
     changes: ReportedChange[];
     desired: Array<{ enrollNumber: string; name: string; privilege: number; enabled: boolean; cardNumber?: string; state: "present" | "disabled" }>;
     unclaimed: string[];
-    revision: number;
+    revision: string;
+    unchanged?: boolean;
   }> {
     const changes: ReportedChange[] = [];
 
@@ -366,7 +370,7 @@ export class Syncer {
         "content-type": "application/json",
         "x-zkb-node": this.opts.nodeId,
         "x-zkb-timestamp": ts,
-        "x-zkb-signature": sig,
+        "x-zkb-signature": `sha256=${sig}`,
       },
       body,
       signal: AbortSignal.timeout(this.opts.timeoutMs),
@@ -384,21 +388,29 @@ export class Syncer {
       unclaimed?: string[];
     };
 
-    // Convert revision string to number (Unix timestamp in seconds) if it's an ISO string
-    let revisionNumber: number;
+    // Treat revision as opaque string: store verbatim, send back verbatim
+    let revisionString: string;
     if (json.revision) {
-      if (typeof json.revision === 'string') {
-        revisionNumber = Math.floor(new Date(json.revision).getTime() / 1000);
+      if (typeof json.revision === "number") {
+        // Accept numbers, stringify them for storage
+        revisionString = String(json.revision);
       } else {
-        revisionNumber = json.revision;
+        // Store ISO string or any other string verbatim
+        revisionString = json.revision;
       }
     } else {
-      revisionNumber = st.lastRevision ?? 1;
+      revisionString = st.lastRevision ?? "1";
     }
 
-    // If unchanged, return empty desired
+    // DEFECT 1(a): If unchanged, skip reconciliation entirely
     if (json.unchanged === true) {
-      return { changes, desired: [], unclaimed: json.unclaimed ?? [], revision: revisionNumber };
+      return { 
+        changes, 
+        desired: [], 
+        unclaimed: json.unclaimed ?? [], 
+        revision: revisionString,
+        unchanged: true,
+      };
     }
 
     return {
@@ -408,7 +420,7 @@ export class Syncer {
         state: (d.state ?? "present") as "present" | "disabled",
       })),
       unclaimed: json.unclaimed ?? [],
-      revision: revisionNumber,
+      revision: revisionString,
     };
   }
 
@@ -419,6 +431,15 @@ export class Syncer {
     observed: Map<string, UserRecord>,
     desired: Array<{ enrollNumber: string; name: string; privilege: number; enabled: boolean; cardNumber?: string; state?: "present" | "disabled" }>
   ): Promise<void> {
+    // DEFECT 1(b): Safety invariant — do not delete users if desired is empty while device has users
+    if (desired.length === 0 && observed.size > 0) {
+      this.log.warn(
+        { deviceId: device.id, deviceUserCount: observed.size },
+        "reconcile: suspicious empty desired set while device has users; skipping destructive operations and recording warning"
+      );
+      return;
+    }
+
     const desiredMap = new Map(desired.map((d) => [d.enrollNumber, d]));
 
     // For each desired user, write to device if not present or changed
@@ -471,7 +492,13 @@ export class Syncer {
             this.log.info({ deviceId: device.id, enrollNumber: enroll }, "restored deleted user to device");
           }
         } else if (onDeviceDelete === "delete") {
-          // Also delete from shadow
+          // Also delete from shadow, but only after SDK delete call succeeds
+          // DEFECT 2: Shadow must advance only after the device write succeeds
+          await c.must("SSR_DeleteEnrollDataExt", [
+            { in: device.machineNumber },
+            { in: enroll },
+            { in: 12 }, // backup 12 = whole user
+          ]);
           delete st.users[enroll];
         }
         // onDeviceDelete === "flag": just report it, leave shadow as-is
@@ -489,7 +516,7 @@ export class Syncer {
       headers: {
         "x-zkb-node": this.opts.nodeId,
         "x-zkb-timestamp": ts,
-        "x-zkb-signature": sig,
+        "x-zkb-signature": `sha256=${sig}`,
       },
       signal: AbortSignal.timeout(this.opts.timeoutMs),
     });
@@ -626,7 +653,7 @@ export class Syncer {
             "content-type": "application/json",
             "x-zkb-node": this.opts.nodeId,
             "x-zkb-timestamp": ts,
-            "x-zkb-signature": sig,
+            "x-zkb-signature": `sha256=${sig}`,
           },
           body,
           signal: AbortSignal.timeout(this.opts.timeoutMs),
@@ -665,7 +692,7 @@ export class Syncer {
           "content-type": "application/json",
           "x-zkb-node": this.opts.nodeId,
           "x-zkb-timestamp": ts,
-          "x-zkb-signature": sig,
+          "x-zkb-signature": `sha256=${sig}`,
         },
         body,
         signal: AbortSignal.timeout(this.opts.timeoutMs),

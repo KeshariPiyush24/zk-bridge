@@ -17,7 +17,7 @@ const state = {
   attendance: [], // array of received attendance records
   syncReports: [], // array of received sync reports
   heartbeats: [], // array of received heartbeats
-  revisions: {}, // per-serial revision number
+  revisions: {}, // per-serial revision string (opaque)
 };
 
 function verifyRequest(req, body) {
@@ -107,11 +107,11 @@ http.createServer((req, res) => {
           changes,
         });
 
-        // Track revision
-        const currentRev = state.revisions[serial] ?? 0;
-        const nextRev = currentRev + 1;
+        // Track revision as opaque string
+        const currentRev = state.revisions[serial] ?? null;
+        const nextRev = currentRev ? `${currentRev}-next` : "2024-12-01T15:27:58Z"; // Generate next revision
 
-        // If knownRevision matches current and no desired changes, return unchanged
+        // If knownRevision matches current revision (string comparison) and no desired changes, return unchanged
         if (knownRev === currentRev && state.desiredUsers.length === 0) {
           logRequest("POST", "/hardware/v1/bridge/sync", serial, `rev=${nextRev} unchanged=true changes=${changes.length}`);
           res.setHeader("content-type", "application/json");

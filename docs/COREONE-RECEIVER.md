@@ -2,7 +2,15 @@
 
 **Payload contract:** POST JSON `{"schema":"zk-bridge.attendance.v1","deviceId":"front-door","deviceSerial":"EUF7262500190","sentAt":"2026-11-30T21:00:00+05:30","records":[...]}` with HMAC-SHA256 signature and timestamp header.
 
-**Delivery model:** At-least-once; 2xx means all records durably accepted or already known (must be idempotent); 4xx other than 408/429 stops the sender, so drop individual unknown-enroll-number and pre-attendanceFrom records (don't 4xx them).
+
+**Delivery model and HTTP status codes:** At-least-once delivery. The bridge treats responses as follows:
+- **2xx (200)**: All records accepted (or already known, or deliberately dropped per policy). Watermark advances.
+- **400**: Schema validation failure (invalid payload format). Bridge logs as error but still retries at capped backoff (not dropped).
+- **404**: Device not found (unknown serial or wrong tenant). Bridge logs as error but still retries at capped backoff (not dropped).
+- **5xx / 408 / 429**: Transient errors. Bridge retries immediately with exponential backoff.
+- **Other 4xx**: Permanent errors (but still retried per bridge's policy). Bridge logs as error.
+
+**For receivers implementing this contract:** Answer 2xx for all successfully processed records or expected drops (unknown employee, before go-live date, duplicate). Drop individual malformed records within a batch, but answer 2xx overall (not 4xx). Reserve 4xx for auth/schema/device-not-found errors; use 2xx for data-driven drops.
 
 ---
 
