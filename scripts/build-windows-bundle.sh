@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds dist-windows/zk-bridge-windows-x64.zip (needs Docker, curl, unzip, zip).
-# The vendor SDK is NOT included: install.ps1 takes it from a folder you point it at.
+# Includes the vendor SDK (bundled with eSSL permission).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -55,6 +55,7 @@ cp -R "$WORK/node_modules" "$BUNDLE/app/node_modules"
 cp "$WORK/package.json" "$BUNDLE/app/package.json"
 cp "$NODE_EXE" "$BUNDLE/runtime/node.exe"
 cp "$WORK/zkworker.exe" "$WORK/ZKEMCrypto.proxy.dll" "$BUNDLE/bin/"
+cp -R "$ROOT/sdk"/*.dll "$BUNDLE/sdk/"
 cp "$ROOT/windows/zk-bridge.env.example" "$ROOT/config/devices.example.yaml" "$BUNDLE/config/"
 cp "$ROOT"/windows/{lib,install,uninstall,run,status,restart}.ps1 "$BUNDLE/scripts/"
 cp "$ROOT/windows/README-WINDOWS.txt" "$BUNDLE/README-WINDOWS.txt"
@@ -68,6 +69,9 @@ unzip -l "$ZIP" | grep -E ' zk-bridge/(scripts|runtime|bin|config)/[^/]+$| zk-br
 for f in zk-bridge/app/dist/index.js zk-bridge/runtime/node.exe zk-bridge/bin/zkworker.exe zk-bridge/bin/ZKEMCrypto.proxy.dll zk-bridge/config/zk-bridge.env.example zk-bridge/config/devices.example.yaml zk-bridge/scripts/{lib,install,uninstall,run,status,restart}.ps1; do
   unzip -l "$ZIP" "$f" >/dev/null || { echo "ERROR: $f missing from the zip"; exit 1; }
 done
-if unzip -l "$ZIP" | grep -qiE 'zkemkeeper|zkemsdk|\.mdb'; then echo "ERROR: vendor files leaked into the bundle"; exit 1; fi
+# Verify SDK is included
+unzip -l "$ZIP" | grep -qE 'zk-bridge/sdk/zkemkeeper\.dll' || { echo "ERROR: zkemkeeper.dll missing from the bundle"; exit 1; }
+# Verify no .mdb files leaked in
+if unzip -l "$ZIP" | grep -qiE '\.mdb'; then echo "ERROR: database files leaked into the bundle"; exit 1; fi
 echo
 echo "OK  $ZIP  ($(du -h "$ZIP" | awk '{print $1}'), sha256 $(sha256 "$ZIP"))"

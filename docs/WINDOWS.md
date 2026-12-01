@@ -22,22 +22,28 @@ Runs natively on Windows (no Docker, no Wine): the vendor SDK is a Windows COM l
 
 1. **Static addressing.** Give the Dell a static IP or a DHCP reservation on the router, and do the same for the device. The bridge finds the device by IP; if the device's address changes, it stops working.
 2. **Network paths.** The Dell must reach the device on TCP 4370 and CoreOne on HTTPS 443 (normal outbound internet).
-3. **You need:** the 64-bit vendor SDK DLLs in one folder (the `sdk/` folder of this project works; the installer copies only `*.dll`), the device's comm key (the string, e.g. `000000`), and, for push, CoreOne's receiver URL and shared secret (see [COREONE-RECEIVER.md](COREONE-RECEIVER.md)).
+3. **You need:** the device's comm key (the string, e.g. `000000`), and, for push, CoreOne's receiver URL and shared secret (see [COREONE-RECEIVER.md](COREONE-RECEIVER.md)). The 64-bit vendor SDK DLLs are bundled; point `-SdkSource` at a custom copy if you have a newer version.
 4. **PowerShell 5.1+** (built into Windows Server 2016+) and an administrator account. Nothing to install: Node.js ships inside the bundle.
 
 ## Install
 
-On your build machine: `bash scripts/build-windows-bundle.sh` produces `dist-windows/zk-bridge-windows-x64.zip` (the SDK is deliberately not inside). Copy the zip and the SDK folder to the server (USB or file share). If the zip was downloaded, run `Unblock-File` on it first.
+On your build machine: `bash scripts/build-windows-bundle.sh` produces `dist-windows/zk-bridge-windows-x64.zip` (includes the bundled SDK). Copy the zip to the server (USB or file share). If the zip was downloaded, run `Unblock-File` on it first.
 
 In an **elevated** PowerShell on the server:
 
 ```powershell
 Expand-Archive .\zk-bridge-windows-x64.zip -DestinationPath C:\          # creates C:\zk-bridge (no spaces in the path)
 cd C:\zk-bridge\scripts
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -SdkSource C:\zk-sdk
+powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The installer checks the bundle and that the SDK is 64-bit, stops any old copy, stages the SDK, registers COM (and verifies the registry), creates `config\zk-bridge.env` with a random local API key (shown once), restricts that file to SYSTEM and Administrators, tests TCP reachability of each device, registers and starts the task, waits for `/healthz`, asks the bridge for the first device's status, and prints a report of every change. Re-running it is safe: it never overwrites your config.
+Or to use a custom/newer SDK folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -SdkSource C:\custom-sdk
+```
+
+The installer checks the bundle, verifies that zkemkeeper.dll is 64-bit, stops any old copy, stages the SDK, registers COM (and verifies the registry), creates `config\zk-bridge.env` with a random local API key (shown once), restricts that file to SYSTEM and Administrators, tests TCP reachability of each device, registers and starts the task, waits for `/healthz`, asks the bridge for the first device's status, and prints a report of every change. Re-running it is safe: it never overwrites your config.
 
 ## Configure
 

@@ -5,17 +5,20 @@ ZK Bridge is a Docker-based REST middleware for eSSL/ZKTeco devices (firmware ZL
 
 ## Prerequisites
 1. **Docker & Docker Compose** installed on your host
-2. **Vendor SDK**: ZKTeco licensed DLLs (zkemkeeper.dll, related libraries) in a local directory
-3. **Device reachability**: The Docker host (or network tunnel) must reach the device TCP 4370
+2. **Device reachability**: The Docker host (or network tunnel) must reach the device TCP 4370
+
+The vendor SDK (ZKTeco licensed DLLs: zkemkeeper.dll, related libraries) is bundled with the image.
 
 ## Quick Start
 
-### 1. Prepare the SDK
+### 1. Configuration (SDK is bundled)
+The vendor SDK is bundled in the image. If you have a custom/newer SDK, mount it at `/sdk`:
 ```bash
-# Create sdk/ folder and place your licensed DLLs there
-mkdir -p sdk
-# Copy zkemkeeper.dll and related DLLs to ./sdk
+# Optional: prepare a custom SDK folder
+mkdir -p custom-sdk
+# Copy zkemkeeper.dll and related DLLs to ./custom-sdk
 ```
+Then update `docker-compose.yml` volumes to point to your custom folder.
 
 ### 2. Configure the Device
 ```bash
@@ -143,7 +146,7 @@ This allows low-level calls to any COM method. Used for troubleshooting and read
 
 ## Security Notes
 
-1. **SDK License**: The vendor DLLs are proprietary. Mount them read-only; never redistribute or commit to git.
+1. **SDK License**: The vendor DLLs are proprietary. The bundled SDK is included with eSSL's permission. If using a custom SDK, mount it read-only; never commit to git.
 2. **API Keys**: Keep keys secret; use `ZKB_API_KEYS_FILE` to load from a file outside `.env`.
 3. **TLS**: This image has no TLS; place it behind a reverse proxy (nginx, Traefik, etc.) if exposed to untrusted networks.
 4. **Destructive Operations**: Clear/delete routes require both `ZKB_ALLOW_DESTRUCTIVE=true` AND the `admin` scope AND the `X-Confirm: <device-id>` header.
@@ -158,7 +161,7 @@ This allows low-level calls to any COM method. Used for troubleshooting and read
 ## Troubleshooting
 
 ### "SDK not found" error
-Ensure `./sdk/zkemkeeper.dll` exists and `volumes` in `docker-compose.yml` mounts it.
+The SDK is bundled; this error should not occur unless the image was built incorrectly. If using a custom SDK override, ensure it exists at the mounted path.
 
 ### Worker crashes or timeouts
 1. Check `docker logs zk-bridge` for Wine or worker stderr

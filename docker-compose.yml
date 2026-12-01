@@ -17,7 +17,8 @@ services:
     env_file:
       - .env
     environment:
-      - ZKB_SDK_DIR=/sdk
+      - ZKB_SDK_DIR=/app/sdk
+      - ZKB_SDK_OVERRIDE=/sdk
       - ZKB_OPT_SDK_DIR=/opt/sdk
       - WINEPREFIX=/home/zkb/.wine
       - DISPLAY=:99

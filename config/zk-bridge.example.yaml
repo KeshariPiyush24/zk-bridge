@@ -1,0 +1,65 @@
+# zk-bridge.yaml - Unified configuration for zk-bridge
+# Copy to zk-bridge.yaml and fill in your values.
+# Env vars override YAML values when both are present.
+
+# Optional: Push to CoreOne (omit to disable)
+coreone:
+  url: https://api.coreone.app
+  nodeId: shop-12-bridge                 # maps to CoreOne sync_nodes.node_id
+  secret: ${ZKB_BRIDGE_SECRET}           # literal value also allowed, but ${ENV} recommended
+  syncEvery: 60s                         # duration: "30s", "5m", "2h", or milliseconds
+  fullReconcileEvery: 15m
+
+# Server configuration
+server:
+  host: 127.0.0.1
+  port: 8080
+  logLevel: info                         # fatal|error|warn|info|debug|trace|silent
+  allowDestructive: false
+  apiKeys:
+    - { name: local, key: "long-secret-key-here", scopes: [read, write] }
+    - { name: third-party, key: "another-key", scopes: [read] }
+
+# Device defaults: any value here applies to all devices unless overridden per-device
+defaults:
+  port: 4370
+  timezone: Asia/Kolkata
+  onConflict: coreone-wins                # coreone-wins|device-wins|flag; default coreone-wins
+  onDeviceDelete: flag                    # flag|delete|restore; default flag
+
+# Device registry
+devices:
+  # Minimal device: uses all defaults
+  - id: 1
+    host: 192.168.1.51
+    commKey: "000000"
+    tag: front-door                       # optional human label (max 120 chars, not an identifier)
+
+  # Device with per-device overrides
+  - id: 2
+    host: 192.168.1.60
+    port: 5005                           # override default port
+    commKey: "123456"
+    tag: warehouse
+    timezone: Asia/Dubai                 # override default timezone
+    syncEvery: 5m                        # per-device override for syncEvery
+
+  # Device with commKey in env var (for sensitive data)
+  - id: branch-office
+    host: 10.20.0.5
+    commKeyEnv: ZKB_KEY_BRANCH           # read key from this env var
+    timezone: Asia/Dubai
+
+  # Device with hardware serial tracking (for auditing/validation)
+  - id: lobby
+    host: 192.168.1.70
+    commKey: "111111"
+    serial: SN20231215-001               # optional: hardware serial for audit trail
+    tag: main lobby
+
+  # Disabled device (kept for reference but not served/pushed)
+  - id: old-unit
+    host: 192.168.1.80
+    commKey: "999999"
+    enabled: false
+    tag: decommissioned

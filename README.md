@@ -20,7 +20,7 @@ On these firmwares the device accepts SDK connections (what eTimeTrackLite uses)
 | Windows Server / Windows 10+ (recommended for a LAN server) | unzip + `install.ps1`, runs as one Scheduled Task | [docs/WINDOWS.md](docs/WINDOWS.md) |
 | Linux / macOS / anywhere with Docker | Docker image (Wine + Node + worker inside) | [docs/DEPLOY.md](docs/DEPLOY.md) |
 
-**You must supply the vendor SDK DLLs.** They are proprietary and are never committed or bundled; mount or point the installer at your own copy. The device must be reachable on the LAN (TCP 4370); a cloud-hosted copy needs a VPN/tunnel to the device network, which is why the LAN-side install with outbound push is recommended.
+The vendor SDK DLLs are bundled and redistributed with eSSL's permission. The device must be reachable on the LAN (TCP 4370); a cloud-hosted copy needs a VPN/tunnel to the device network, which is why the LAN-side install with outbound push is recommended. To use a custom or newer SDK copy, pass `-SdkSource` on Windows or mount it on Docker.
 
 ## Push to your backend
 

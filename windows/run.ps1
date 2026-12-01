@@ -1,5 +1,6 @@
 #Requires -Version 5.1
-# ZK Bridge supervisor. Run by the Scheduled Task: loads config\zk-bridge.env, starts node, restarts it if it exits.
+# ZK Bridge supervisor. Run by the Scheduled Task: loads config (YAML preferred, then env file),
+# starts node, restarts it if it exits.
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib.ps1')
 
@@ -21,18 +22,39 @@ function Write-SupLog([string]$Message) {
 
 foreach ($f in @($nodeExe, $serverJs)) { if (-not (Test-Path -LiteralPath $f)) { Write-SupLog "FATAL missing $f"; exit 1 } }
 
-# config -> process environment (inherited by node and the worker). Defaults only where unset.
-$cfg = Read-EnvFile -Path (Join-PathParts $InstallDir @('config', 'zk-bridge.env'))
+# Prefer single-file YAML config; fall back to env file for legacy setups.
+# ZKB_CONFIG_FILE env var can override the config file path.
+$configDir = Join-PathParts $InstallDir @('config')
+$yamlConfigFile = Join-PathParts $configDir @('zk-bridge.yaml')
+$envFile = Join-PathParts $configDir @('zk-bridge.env')
+
+# Set ZKB_CONFIG_FILE if the YAML exists and no override is set
+if (-not [Environment]::GetEnvironmentVariable('ZKB_CONFIG_FILE', 'Process')) {
+    if (Test-Path -LiteralPath $yamlConfigFile) {
+        [Environment]::SetEnvironmentVariable('ZKB_CONFIG_FILE', $yamlConfigFile, 'Process')
+        Write-SupLog "Using single-file config: $yamlConfigFile"
+    }
+}
+
+# Load legacy env file if present (for backward compatibility and defaults)
+# Note: if ZKB_CONFIG_FILE is set via env var, the YAML takes precedence there.
+$cfg = Read-EnvFile -Path $envFile
 foreach ($k in $cfg.Keys) { [Environment]::SetEnvironmentVariable($k, [string]$cfg[$k], 'Process') }
+
 $defaults = [ordered]@{
     ZKB_HOST            = '127.0.0.1'
     ZKB_PORT            = '8080'
     ZKB_LOG_LEVEL       = 'info'
     ZKB_WORKER_CMD      = (Join-Path $sdkDir 'zkworker.exe')
     ZKB_SDK_DIR         = $sdkDir
-    ZKB_DEVICES_FILE    = (Join-PathParts $InstallDir @('config', 'devices.yaml'))
     ZKB_PUSH_STATE_FILE = (Join-Path $dataDir 'push-state.json')
 }
+
+# Legacy: set devices file only if still in two-file mode (YAML not set)
+if (-not [Environment]::GetEnvironmentVariable('ZKB_CONFIG_FILE', 'Process')) {
+    $defaults['ZKB_DEVICES_FILE'] = (Join-PathParts $configDir @('devices.yaml'))
+}
+
 foreach ($k in $defaults.Keys) {
     if (-not [Environment]::GetEnvironmentVariable($k, 'Process')) { [Environment]::SetEnvironmentVariable($k, [string]$defaults[$k], 'Process') }
 }

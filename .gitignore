@@ -1,7 +1,9 @@
-# vendor SDK binaries: licensed, never commit
-# sdk/
+# vendor SDK binaries: now bundled with eSSL permission, in sdk/
+# (but still ignore DLLs in other places)
 *.dll
+!sdk/*.dll
 *.DLL
+!sdk/*.DLL
 *.exe
 node_modules/
 dist/

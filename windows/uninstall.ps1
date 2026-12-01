@@ -142,7 +142,8 @@ Write-Host "  + COM registration (zkemkeeper.ZKEM)" -ForegroundColor Gray
 if ($RemoveData) {
     Write-Host "  + Data directory (data/)" -ForegroundColor Gray
     Write-Host "  + Logs directory (logs/)" -ForegroundColor Gray
-    Write-Host "  + Config directory (config/)" -ForegroundColor Gray
+    Write-Host "  + Config directory (config/ including zk-bridge.yaml, zk-bridge.env, devices.yaml)" -ForegroundColor Gray
+    Write-Host "  + Shadow state file (data/sync-state.json)" -ForegroundColor Gray
 }
 Write-Host ""
 Write-Host "PRESERVED:" -ForegroundColor Green

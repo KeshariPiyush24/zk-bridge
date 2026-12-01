@@ -86,6 +86,9 @@ WORKDIR /app
 COPY --from=worker-build /build/zkworker.exe ./worker/
 COPY --from=worker-build /build/ZKEMCrypto.proxy.dll ./worker/
 
+# Copy bundled SDK
+COPY sdk/ /app/sdk/
+
 COPY docker/entrypoint.sh ./docker/entrypoint.sh
 RUN chmod +x ./docker/entrypoint.sh
 COPY --from=server-build /build/dist/ ./dist/

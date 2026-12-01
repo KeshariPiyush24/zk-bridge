@@ -10,13 +10,17 @@ WINE_PREFIX="${WINEPREFIX:-/home/zkb/.wine}"
 ZKWORKER_PATH="${ZKB_ZKWORKER_PATH:-/app/worker/zkworker.exe}"
 PROXY_PATH="${ZKB_PROXY_PATH:-/app/worker/ZKEMCrypto.proxy.dll}"
 
-# 1. Fail fast if SDK is missing
-if [ ! -f "$SDK_DIR/zkemkeeper.dll" ]; then
-  echo "ERROR: $SDK_DIR/zkemkeeper.dll not found. Mount the vendor SDK at /sdk:ro" >&2
+# 1. Check SDK: prefer mounted override, fall back to bundled
+SDK_OVERRIDE="${ZKB_SDK_OVERRIDE:-}"
+if [ -n "$SDK_OVERRIDE" ] && [ -f "$SDK_OVERRIDE/zkemkeeper.dll" ]; then
+  SDK_DIR="$SDK_OVERRIDE"
+  echo "[entrypoint] SDK override found at $SDK_DIR (mounted)"
+elif [ -f "$SDK_DIR/zkemkeeper.dll" ]; then
+  echo "[entrypoint] SDK found at $SDK_DIR (bundled)"
+else
+  echo "ERROR: zkemkeeper.dll not found. Expected at $SDK_DIR (bundled) or $SDK_OVERRIDE (mounted override)" >&2
   exit 1
 fi
-
-echo "[entrypoint] SDK found at $SDK_DIR"
 
 # 2. Start Xvfb in background
 export DISPLAY=:99
