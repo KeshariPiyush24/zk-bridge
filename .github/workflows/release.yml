@@ -1,0 +1,121 @@
+name: Release
+
+# Push a tag like v0.1.0 (or v0.2.0-rc.1 for a pre-release) to publish a GitHub Release containing
+# the Windows bundle. Run it by hand (Actions > Release > Run workflow) to build the zip as a
+# downloadable artifact without publishing anything.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+        working-directory: server
+      - run: npm run typecheck
+        working-directory: server
+      - run: npm test
+        working-directory: server
+
+  bundle:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      asset: ${{ steps.name.outputs.asset }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag must match server/package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p "require('./server/package.json').version")
+          base="${TAG#v}"
+          base="${base%%-*}"   # v0.2.0-rc.1 is checked against 0.2.0
+          if [ "$base" != "${version%%-*}" ]; then
+            echo "::error::tag $TAG does not match server/package.json version $version. Bump the version, commit, then re-tag."
+            exit 1
+          fi
+
+      - name: Build the Windows bundle
+        env:
+          APT_MIRROR: http://archive.ubuntu.com/ubuntu
+        run: bash scripts/build-windows-bundle.sh
+
+      - name: Name the asset and checksum it
+        id: name
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          label="${REF_NAME//\//-}"
+          if [ "${GITHUB_REF_TYPE}" != "tag" ]; then label="dev-${GITHUB_SHA::7}"; fi
+          asset="zk-bridge-windows-x64-${label}.zip"
+          mkdir -p out
+          cp dist-windows/zk-bridge-windows-x64.zip "out/${asset}"
+          (cd out && sha256sum "${asset}" > "${asset}.sha256")
+          cat "out/${asset}.sha256"
+          echo "asset=${asset}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.name.outputs.asset }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          ASSET: ${{ needs.bundle.outputs.asset }}
+        run: |
+          set -euo pipefail
+          sha=$(cut -d' ' -f1 "out/${ASSET}.sha256")
+          cat > notes.md <<EOF
+          ## Install (Windows Server / Windows 10+)
+
+          1. Download \`${ASSET}\`, copy it to the server, and \`Unblock-File\` it if it came from a browser.
+          2. In an elevated PowerShell: \`Expand-Archive .\\${ASSET} -DestinationPath C:\\\` then run \`scripts\\install.ps1\`.
+          3. Full guide: [docs/WINDOWS.md](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/WINDOWS.md).
+
+          SHA-256: \`${sha}\`
+
+          EOF
+          flags=()
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # re-run of an existing release: replace the assets, leave the notes alone
+            gh release upload "$TAG" "out/${ASSET}" "out/${ASSET}.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "out/${ASSET}" "out/${ASSET}.sha256" \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --title "ZK Bridge ${TAG}" \
+              --notes-file notes.md --generate-notes ${flags[@]+"${flags[@]}"}
+          fi
