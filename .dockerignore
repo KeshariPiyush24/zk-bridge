@@ -39,9 +39,7 @@ coverage/
 dist/
 build/
 
-# SDK (never in image, mounted read-only)
-sdk/
-/sdk
+# SDK DLLs are bundled into the image (Dockerfile: COPY sdk/ /app/sdk/), so sdk/ must stay in the context
 
 # Docs (optional to include)
 docs/
