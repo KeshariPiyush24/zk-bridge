@@ -12,7 +12,7 @@ import {
   ValidationError,
 } from "../errors.js";
 import { instantToWall, wallToInstant, wallToIso } from "../time.js";
-import { type Caller, I, O, makeCaller, readAll } from "../sdk.js";
+import { type Caller, I, O, makeCaller, mustAllowEmpty, readAll } from "../sdk.js";
 import { readPunches } from "../attendance.js";
 
 interface Ctx extends Caller {
@@ -78,6 +78,9 @@ function parseInstant(name: string, v: unknown): number | null {
 }
 
 const mn = (c: Ctx) => I(c.device.machineNumber);
+/** GetDeviceStatus guards for firmware that answers false to a table-read entry point on an EMPTY table. */
+const usersGuard = (c: Ctx) => ({ machineNumber: c.device.machineNumber, code: 2 as const });
+const opLogGuard = (c: Ctx) => ({ machineNumber: c.device.machineNumber, code: 5 as const });
 
 const userRow = (o: unknown[]) => ({ enrollNumber: o[1], name: o[2], privilege: o[4], enabled: o[5] });
 
@@ -95,9 +98,10 @@ const userBody = {
 } as const;
 
 // SSR_GetUserInfo reads an SDK-side cache that only ReadAllUserID refreshes (a deleted user stays "found"
-// otherwise; verified on the MB20). Cost: one table read per lookup.
+// otherwise; verified on the MB20). Cost: one table read per lookup. An empty user table answers false to
+// ReadAllUserID (see mustAllowEmpty), and SSR_GetUserInfo then returns false -> 404.
 async function lookupUser(ctx: Ctx, enroll: string) {
-  await ctx.must("ReadAllUserID", [mn(ctx)]);
+  await mustAllowEmpty(ctx, "ReadAllUserID", [mn(ctx)], usersGuard(ctx));
   return ctx.call("SSR_GetUserInfo", [mn(ctx), I(enroll), O("bstr"), O("bstr"), O("i32"), O("bool")]);
 }
 
@@ -209,7 +213,7 @@ export const routes: Route[] = [
     summary: "Enrolled users (passwords never returned)",
     schema: { querystring: { type: "object", additionalProperties: false, properties: { includeCard: { type: "boolean", default: false }, ...pagingQuery } } },
     async handler(c) {
-      await c.must("ReadAllUserID", [mn(c)]);
+      await mustAllowEmpty(c, "ReadAllUserID", [mn(c)], usersGuard(c));
       const users: Record<string, unknown>[] = [];
       for (let i = 0; i < 1_000_000; i++) {
         const r = await c.call("SSR_GetAllUserInfo", [mn(c), O("bstr"), O("bstr"), O("bstr"), O("i32"), O("bool")]);
@@ -273,8 +277,8 @@ export const routes: Route[] = [
     },
   },
   {
-    id: "templates-get", method: "GET", path: "/devices/:id/users/:enrollNumber/templates/:fingerIndex", tag: "templates", scope: "read", experimental: true,
-    summary: "Fingerprint template as base64 text (experimental: not yet verified on hardware)",
+    id: "templates-get", method: "GET", path: "/devices/:id/users/:enrollNumber/templates/:fingerIndex", tag: "templates", scope: "read",
+    summary: "Fingerprint template as base64 text",
     async handler(c) {
       const r = await c.call("GetUserTmpExStr", [mn(c), I(c.params.enrollNumber!), I(Number(c.params.fingerIndex)), O("i32"), O("bstr"), O("i32")]);
       if (r.ret === false) throw new NotFoundError(`No fingerprint ${c.params.fingerIndex} for user ${c.params.enrollNumber}`);
@@ -282,8 +286,8 @@ export const routes: Route[] = [
     },
   },
   {
-    id: "templates-put", method: "PUT", path: "/devices/:id/users/:enrollNumber/templates/:fingerIndex", tag: "templates", scope: "write", experimental: true,
-    summary: "Write a fingerprint template (experimental: not yet verified on hardware)",
+    id: "templates-put", method: "PUT", path: "/devices/:id/users/:enrollNumber/templates/:fingerIndex", tag: "templates", scope: "write",
+    summary: "Write a fingerprint template",
     schema: { body: { type: "object", required: ["templateBase64"], additionalProperties: false, properties: { templateBase64: { type: "string", minLength: 1 }, flag: { type: "integer", default: 1 } } } },
     async handler(c) {
       await loadUser(c, c.params.enrollNumber!);
@@ -297,7 +301,7 @@ export const routes: Route[] = [
     schema: { querystring: { type: "object", additionalProperties: false, properties: { ...pagingQuery } } },
     async handler(c) {
       const outs = Array.from({ length: 12 }, () => O("i32"));
-      const rows = await readAll(c, ["ReadSuperLogData", [mn(c)]], "GetSuperLogData", [mn(c), ...outs]);
+      const rows = await readAll(c, ["ReadSuperLogData", [mn(c)]], "GetSuperLogData", [mn(c), ...outs], opLogGuard(c));
       const tz = c.device.timezone;
       const recs = rows
         .map((o) => ({ y: o[8] as number, mo: o[9] as number, d: o[10] as number, h: o[11] as number, mi: o[12] as number, o }))

@@ -18,9 +18,16 @@ const mn = (d: Device) => I(d.machineNumber);
 
 /** Reads the whole attendance table, oldest first (stable for equal timestamps). */
 export async function readPunches(c: Caller, device: Device): Promise<Punch[]> {
-  const rows = await readAll(c, ["ReadGeneralLogData", [mn(device)]], "SSR_GetGeneralLogData", [
-    mn(device), O("bstr"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"),
-  ]);
+  const rows = await readAll(
+    c,
+    ["ReadGeneralLogData", [mn(device)]],
+    "SSR_GetGeneralLogData",
+    [
+      mn(device), O("bstr"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"), O("i32"),
+    ],
+    // an empty attendance table answers false to ReadGeneralLogData; that is 0 punches, not a rejection
+    { machineNumber: device.machineNumber, code: 6 }
+  );
   return rows
     .map((o, i) => {
       const wall = { y: o[4] as number, mo: o[5] as number, d: o[6] as number, h: o[7] as number, mi: o[8] as number, s: o[9] as number };

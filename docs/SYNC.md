@@ -141,7 +141,7 @@ Both policies are per-device in the config (defaults can be set at the top level
 
 **Device-side deletions**: Only a hardware DELETE command (admin operation) removes a user entirely. Disabling (`enabled=false`) is a soft-disable.
 
-**Fingerprints**: Fingerprint template sync is **not in this version**. The template routes remain experimental and unverified on hardware. Device operation log is NOT used for change detection (operation codes are undocumented in this repo). Change detection uses `GetDeviceStatus` code 2 (user count) and code 3 (fingerprint count) as a cheap probe.
+**Fingerprints**: Fingerprint template sync is **not in this version**. The template *read* route is verified on hardware (SN EUF7262500190: `GET /users/{n}/templates/5` returned a 1042-byte `MOSS21` template); writing a template has not been exercised. Device operation log is NOT used for change detection (operation codes are undocumented in this repo). Change detection uses `GetDeviceStatus` code 2 (user count) and code 3 (fingerprint count) as a cheap probe.
 
 ## Commands and results
 
@@ -300,7 +300,7 @@ The mock CoreOne verifies **the bridge's side of the contract** (correct signatu
 ### ⚠ NOT verified on hardware / remaining unverified areas
 
 - **Firmware enforcement of `enabled=false` on punch verification**: We set `enabled=false` on the device, but we have not confirmed the device actually refuses punches from that user.
-- **Fingerprint template sync**: Routes remain experimental; not tested.
+- **Fingerprint template sync**: the template *read* route is verified on hardware, but no sync path uses it; writing a template is untested.
 - **Device operation log change detection**: Operation codes are undocumented in this repo.
 - **Device restart**: Not verified on hardware.
 - **Attendance clear**: Not verified on hardware.

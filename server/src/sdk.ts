@@ -16,6 +16,13 @@ export interface Caller {
   must(method: string, args: Arg[]): Promise<CallResult>;
 }
 
+/** Which table an empty-tolerance guard applies to. `GetDeviceStatus` codes, verified on the real MB20. */
+export type TableCode = 2 | 3 | 5 | 6; // 2 users, 3 fingerprints, 5 operation logs, 6 attendance
+export interface EmptyGuard {
+  machineNumber: number;
+  code: TableCode;
+}
+
 export const I = (v: string | number | boolean): Arg => ({ in: v });
 export const O = (t: "bstr" | "i32" | "bool" | "f64"): Arg => ({ out: t });
 
@@ -45,9 +52,40 @@ export function makeCaller(pool: DevicePool, device: Device): Caller {
   };
 }
 
-/** Runs a read loop: call `method` until the SDK returns false; each row is the `out` array. */
-export async function readAll(c: Caller, prepare: [string, Arg[]], method: string, args: Arg[]): Promise<unknown[][]> {
-  await c.must(prepare[0], prepare[1]);
+/** Row count of a device table via `GetDeviceStatus`; null when the device refuses the probe itself. */
+export async function rowCount(c: Caller, empty: EmptyGuard): Promise<number | null> {
+  const r = await c.call("GetDeviceStatus", [I(empty.machineNumber), I(empty.code), O("i32")]);
+  return r.ret === false ? null : (r.out[2] as number);
+}
+
+/**
+ * `must`, except a `false` is tolerated when the table the call opens is EMPTY.
+ * Device quirk (verified on SN EUF7262500190, fw Ver 6.60): the table-read entry points `ReadGeneralLogData`
+ * and `ReadAllUserID` return false on an empty table — so "0 records" was surfacing as a 502 rejection.
+ * Only a `false` with a non-zero count (or a failed count probe) is a real rejection.
+ */
+export async function mustAllowEmpty(c: Caller, method: string, args: Arg[], empty: EmptyGuard): Promise<void> {
+  try {
+    await c.must(method, args);
+  } catch (e) {
+    if (e instanceof DeviceRejectedError && (await rowCount(c, empty)) === 0) return;
+    throw e;
+  }
+}
+
+/**
+ * Runs a read loop: call `method` until the SDK returns false; each row is the `out` array.
+ * Pass `empty` for firmware that returns false from `prepare` when the table is empty (see mustAllowEmpty).
+ */
+export async function readAll(
+  c: Caller,
+  prepare: [string, Arg[]],
+  method: string,
+  args: Arg[],
+  empty?: EmptyGuard
+): Promise<unknown[][]> {
+  if (empty) await mustAllowEmpty(c, prepare[0], prepare[1], empty);
+  else await c.must(prepare[0], prepare[1]);
   const rows: unknown[][] = [];
   // shortcut: 1M-row cap guards a runaway device; raise if a site really has more
   for (let i = 0; i < 1_000_000; i++) {
