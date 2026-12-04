@@ -106,7 +106,24 @@ function handle(req) {
     case "SSR_DeleteEnrollDataExt": state.users = state.users.filter((x) => x.id !== v(1)); return reply(id, a, true);
     case "GetUserTmpExStr": return v(1) === "1" && v(2) === 0 ? reply(id, a, true, [1, "VEVNUExBVEU=", 12]) : reply(id, a, false);
     case "SetUserTmpExStr": return reply(id, a, true);
-    default: return { id, ok: false, error: { code: "UNKNOWN_METHOD", message: String(method) } };
+    case "GetDoors": return reply(id, a, true, [""]);
+    case "SetDoors": return reply(id, a, true);
+    case "GetDoorsStatus": return reply(id, a, true, [1]);
+    case "GetBells": return reply(id, a, true, [""]);
+    case "SetBells": return reply(id, a, true);
+    case "GetHolidays": return reply(id, a, true, [""]);
+    case "SetHolidays": return reply(id, a, true);
+    case "GetSysOption": return reply(id, a, true, ["", ""]);
+    case "SetSysOption": return reply(id, a, true);
+    case "ClearData": return reply(id, a, true);
+    case "UpdateFirmware": return reply(id, a, true);
+    case "DelUserTmp": return reply(id, a, true);
+    case "GetSMS": return reply(id, a, true, ["", ""]);
+    case "SetSMS": return reply(id, a, true);
+    case "DeleteSMS": return reply(id, a, true);
+    case "PowerOffDevice": return reply(id, a, true);
+    case "DeleteAttlogBetweenTheDate": return reply(id, a, true);
+        default: return { id, ok: false, error: { code: "UNKNOWN_METHOD", message: String(method) } };
   }
 }
 

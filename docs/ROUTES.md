@@ -21,5 +21,23 @@ All paths are under `/v1`. Scope = minimum API-key scope. Destructive routes als
 | GET | `/devices/{id}/users/{enrollNumber}/templates/{fingerIndex}` | read |  | Fingerprint template as base64 text |
 | PUT | `/devices/{id}/users/{enrollNumber}/templates/{fingerIndex}` | write |  | Write a fingerprint template |
 | GET | `/devices/{id}/operation-logs` | read |  | Device operation (admin) log, oldest first |
+| GET | `/devices/{id}/doors` | read |  | Read unlock groups (door access control) |
+| PUT | `/devices/{id}/doors` | write |  | Set unlock groups |
+| GET | `/devices/{id}/doors/state` | read |  | Door sensor state |
+| GET | `/devices/{id}/bells` | read |  | Get bell schedule |
+| PUT | `/devices/{id}/bells` | write |  | Set bell schedule |
+| GET | `/devices/{id}/holidays` | read |  | Get holiday schedule |
+| PUT | `/devices/{id}/holidays` | write |  | Set holiday schedule |
+| GET | `/devices/{id}/settings` | read |  | Get system option by key |
+| PUT | `/devices/{id}/settings` | write |  | Set system option (key+value in body) |
+| POST | `/devices/{id}/factory-reset` | admin | yes | Factory reset the device (irreversible) |
+| POST | `/devices/{id}/firmware` | admin | yes | Update device firmware via multipart upload |
+| DELETE | `/devices/{id}/users/{enrollNumber}/templates/{fingerIndex}` | admin | yes | Delete a single fingerprint template |
+| GET | `/devices/{id}/sms` | read |  | Get SMS configuration |
+| POST | `/devices/{id}/sms` | write |  | Set SMS receiver and message |
+| DELETE | `/devices/{id}/sms` | admin | yes | Delete SMS configuration |
+| POST | `/devices/{id}/power-off` | admin | yes | Power off the device |
+| DELETE | `/devices/{id}/attendance-range` | admin | yes | Delete attendance records in a date range (since inclusive, until exclusive) |
+| POST | `/devices/{id}/users-import` | write |  | Bulk import users from CSV (EmployeeCode, EmployeeName, CardNumber) |
 
 Also: `GET /healthz`, `GET /readyz`, `GET /openapi.json`, `GET /v1/devices`, `GET /v1/devices/{id}`, `GET /v1/push/status` (see PUSH.md), `GET /v1/sync/status` (see SYNC.md, read scope), and the admin escape hatch `POST /v1/devices/{id}/sdk/{method}`.

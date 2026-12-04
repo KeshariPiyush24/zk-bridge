@@ -1,0 +1,165 @@
+# ============================================================================
+# zk-bridge Unified Configuration File
+# ============================================================================
+# Copy this file to bridge.yaml and customize for your deployment.
+# 
+# NOTES:
+#   - Env vars can be substituted with ${VAR_NAME} syntax (e.g., ${ZKB_SECRET})
+#   - Missing env vars referenced in ${...} will cause a startup error
+#   - Durations: "30s", "5m", "2h" or milliseconds (e.g., 30000)
+#   - Relative file paths: resolved from the working directory when the server starts
+#
+# ============================================================================
+
+# ============================================================================
+# Server Configuration
+# ============================================================================
+server:
+  # Listen address. Use "127.0.0.1" for localhost-only, "0.0.0.0" for all interfaces.
+  host: "0.0.0.0"
+  
+  # Listen port
+  port: 8080
+  
+  # Log level: fatal, error, warn, info, debug, trace, or silent
+  logLevel: "info"
+  
+  # Allow destructive operations (delete attendance, restart device, etc.).
+  # When false (recommended for production), destructive endpoints return 403.
+  allowDestructive: false
+  
+  # Optional: communication key for front-door device (if not set in devices list)
+  # Keep this secret — consider using env var substitution: ${ZKB_KEY_FRONT_DOOR}
+  # frontDoorKey: "000000"
+  
+  # API keys: list of [name, key, scopes]
+  # At least one key with "write" scope is required for the bridge to operate.
+  # Key must be at least 32 characters for security.
+  apiKeys:
+    - name: "local"
+      key: "REQUIRED-32-CHARACTER-MINIMUM-SECRET-KEY-HERE"
+      scopes: [read, write, admin]
+    
+    # Add more keys as needed; each device or service gets its own key
+    # - name: "coreone-push"
+    #   key: "ANOTHER-32-CHAR-SECRET-KEY-FOR-COREONE"
+    #   scopes: [read, write]
+
+# ============================================================================
+# Device Defaults
+# ============================================================================
+# Fields in this section apply to every device unless overridden per-device.
+# This minimizes repetition for common settings like timezone and port.
+defaults:
+  # TCP port on each device (ZK devices listen on this port)
+  port: 4370
+  
+  # Device timezone (e.g., "Asia/Kolkata", "America/New_York", "UTC")
+  # Used to convert device wall-clock time to ISO 8601 with offset
+  timezone: "Asia/Kolkata"
+  
+  # Communication key (device password). Devices require this exact key to accept commands.
+  # WARNING: This is a credential. For production, use commKeyEnv instead (see per-device).
+  # commKey: "000000"
+  
+  # Optionally reference an env var for the comm key (each device can reference a different one)
+  # commKeyEnv: "ZKB_KEY_DEFAULT"
+  
+  # (Advanced) Conflict resolution when device and CoreOne report different times/data
+  # onConflict: "coreone-wins"  # other values: "device-wins", "flag"
+  
+  # (Advanced) Behavior when a user is deleted from CoreOne but exists on device
+  # onDeviceDelete: "flag"  # other values: "delete", "restore"
+
+# ============================================================================
+# Device Registry
+# ============================================================================
+# Each entry defines one biometric device on your network.
+# Devices not listed here will not be accessible via the API.
+devices:
+  # Minimal device: uses all defaults
+  - id: "front-door"
+    host: "192.168.1.46"
+    # port: 4370           # (optional; uses default)
+    # timezone: "Asia/Kolkata"  # (optional; uses default)
+    commKey: "000000"
+    # Optional: human-readable label (not an identifier; max 120 chars)
+    tag: "Main Entrance"
+
+  # Device with custom port
+  - id: "warehouse"
+    host: "192.168.1.60"
+    port: 5005
+    commKey: "123456"
+    timezone: "Asia/Kolkata"
+    tag: "Warehouse"
+
+  # Device with communication key in env var (recommended for sensitive keys)
+  - id: "branch-office"
+    host: "10.20.0.5"
+    commKeyEnv: "ZKB_KEY_BRANCH"  # reads from environment variable ZKB_KEY_BRANCH
+    timezone: "Asia/Dubai"
+    tag: "Dubai Office"
+
+  # Device with optional serial number for auditing
+  - id: "lobby"
+    host: "192.168.1.70"
+    commKey: "111111"
+    serial: "SN20231215-001"
+    tag: "Main Lobby"
+
+  # Disabled device: kept for reference but not served/synced
+  - id: "old-device"
+    host: "192.168.1.80"
+    commKey: "999999"
+    enabled: false
+    tag: "Decommissioned (2024)"
+
+# ============================================================================
+# Worker Configuration
+# ============================================================================
+# The worker process manages SDK calls to biometric devices.
+worker:
+  # Directory containing zkemkeeper.dll and related SDK files
+  sdkDir: "/opt/sdk"
+  
+  # Time in milliseconds a worker waits idle before exiting (saves memory)
+  idleMs: 30000
+  
+  # Timeout for a single request to a device (ms)
+  requestTimeoutMs: 30000
+  
+  # Maximum requests queued per device (applies backpressure to prevent memory bloat)
+  queueMax: 50
+
+# ============================================================================
+# Optional: Sync FROM CoreOne (inbound)
+# ============================================================================
+# Delete this entire section or leave it commented out to disable CoreOne sync.
+# When enabled, the bridge pulls user/attendance changes from CoreOne and
+# pushes them to devices.
+#
+# coreone:
+#   url: "https://api.coreone.app"
+#   nodeId: "shop-12-bridge"           # maps to sync_nodes.node_id in CoreOne
+#   secret: "${ZKB_COREONE_SECRET}"    # or inline: "my-secret-key"
+#   syncEvery: "60s"                   # pull interval (30s, 5m, 2h, or milliseconds)
+#   fullReconcileEvery: "15m"          # full consistency check interval
+
+# ============================================================================
+# Optional: Push TO CoreOne (outbound)
+# ============================================================================
+# Delete this entire section or leave it commented out to disable CoreOne push.
+# When enabled, the bridge sends attendance records from devices to CoreOne.
+#
+# push:
+#   url: "https://coreone.example.com/hardware/v1/bridge/attendance"
+#   secret: "${ZKB_PUSH_SECRET}"       # API secret (minimum 16 characters)
+#   intervalMs: 30000                  # push interval in milliseconds
+#   batchSize: 200                     # records per push (max 1000)
+#   # Where to start if a device is seen for the first time:
+#   #   "now"  - device clock (default)
+#   #   "all"  - entire attendance table
+#   #   ISO 8601 instant with offset, e.g., "2026-01-01T00:00:00+05:30"
+#   initial: "now"
+#   stateFile: "./data/push-state.json"  # persists cursor position across restarts

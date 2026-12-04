@@ -274,4 +274,127 @@ describe("device resource routes (fake worker)", () => {
     expect(logs.join("\n")).not.toContain(SECRET);
     expect(fs.existsSync(logFile) ? fs.readFileSync(logFile, "utf8") : "").not.toContain(SECRET);
   });
+
+  it("doors: get, set, state", async () => {
+    const r1 = await get("/v1/devices/front/doors");
+    expect(r1.statusCode).toBe(200);
+    expect(r1.json()).toHaveProperty("doors");
+    
+    const setRes = await app.inject({ method: "PUT", url: "/v1/devices/front/doors", headers: H("write-key"), payload: { doors: "group1" } });
+    expect(setRes.statusCode).toBe(200);
+    expect(setRes.json()).toEqual({ doors: "group1" });
+    
+    const stateRes = await get("/v1/devices/front/doors/state");
+    expect(stateRes.statusCode).toBe(200);
+    expect(stateRes.json()).toHaveProperty("state");
+  });
+
+  it("bells: get and set", async () => {
+    const r1 = await get("/v1/devices/front/bells");
+    expect(r1.statusCode).toBe(200);
+    expect(r1.json()).toHaveProperty("bells");
+    
+    const setRes = await app.inject({ method: "PUT", url: "/v1/devices/front/bells", headers: H("write-key"), payload: { bells: "schedule" } });
+    expect(setRes.statusCode).toBe(200);
+    expect(setRes.json()).toEqual({ bells: "schedule" });
+  });
+
+  it("holidays: get and set", async () => {
+    const r1 = await get("/v1/devices/front/holidays");
+    expect(r1.statusCode).toBe(200);
+    expect(r1.json()).toHaveProperty("holidays");
+    
+    const setRes = await app.inject({ method: "PUT", url: "/v1/devices/front/holidays", headers: H("write-key"), payload: { holidays: "2026-01-26" } });
+    expect(setRes.statusCode).toBe(200);
+    expect(setRes.json()).toEqual({ holidays: "2026-01-26" });
+  });
+
+  it("settings: get and set", async () => {
+    const r1 = await get("/v1/devices/front/settings?key=testkey");
+    expect(r1.statusCode).toBe(200);
+    expect(r1.json()).toMatchObject({ key: "testkey" });
+    
+    const setRes = await app.inject({ method: "PUT", url: "/v1/devices/front/settings", headers: H("write-key"), payload: { key: "mykey", value: "myvalue" } });
+    expect(setRes.statusCode).toBe(200);
+    expect(setRes.json()).toEqual({ key: "mykey", value: "myvalue" });
+    
+    expect((await get("/v1/devices/front/settings")).statusCode).toBe(400);
+  });
+
+  it("SMS: get, set, delete", async () => {
+    const r1 = await get("/v1/devices/front/sms");
+    expect(r1.statusCode).toBe(200);
+    expect(r1.json()).toHaveProperty("receiver");
+    expect(r1.json()).toHaveProperty("message");
+    
+    const setRes = await app.inject({ method: "POST", url: "/v1/devices/front/sms", headers: H("write-key"), payload: { receiver: "9876543210", message: "Alert" } });
+    expect(setRes.statusCode).toBe(201);
+    expect(setRes.json()).toEqual({ receiver: "9876543210", message: "Alert" });
+    
+    const on = await boot({ ZKB_ALLOW_DESTRUCTIVE: "true" });
+    const delRes = await on.inject({ method: "DELETE", url: "/v1/devices/front/sms", headers: H("admin-key", { "x-confirm": "front" }) });
+    expect(delRes.statusCode).toBe(204);
+    await on.close();
+  });
+
+  it("delete single fingerprint template", async () => {
+    const on = await boot({ ZKB_ALLOW_DESTRUCTIVE: "true" });
+    const h = H("admin-key", { "x-confirm": "front" });
+    const delRes = await on.inject({ method: "DELETE", url: "/v1/devices/front/users/1/templates/0", headers: h });
+    expect(delRes.statusCode).toBe(204);
+    await on.close();
+  });
+
+  it("power-off and factory-reset (destructive)", async () => {
+    const on = await boot({ ZKB_ALLOW_DESTRUCTIVE: "true" });
+    const h = H("admin-key", { "x-confirm": "front" });
+    
+    const powerRes = await on.inject({ method: "POST", url: "/v1/devices/front/power-off", headers: h });
+    expect(powerRes.statusCode).toBe(202);
+    expect(powerRes.json()).toMatchObject({ message: expect.any(String) });
+    
+    const factoryRes = await on.inject({ method: "POST", url: "/v1/devices/front/factory-reset", headers: h });
+    expect(factoryRes.statusCode).toBe(204);
+    await on.close();
+  });
+
+  it("attendance range delete (destructive)", async () => {
+    const on = await boot({ ZKB_ALLOW_DESTRUCTIVE: "true" });
+    const h = H("admin-key", { "x-confirm": "front" });
+    
+    const q = (s: string) => encodeURIComponent(s);
+    const delRes = await on.inject({ method: "DELETE", url: `/v1/devices/front/attendance-range?since=${q("2026-11-30T18:00:00+05:30")}&until=${q("2026-12-01T00:00:00+05:30")}`, headers: h });
+    expect(delRes.statusCode).toBe(204);
+    
+    // Missing range params
+    expect((await on.inject({ method: "DELETE", url: "/v1/devices/front/attendance-range", headers: h })).statusCode).toBe(400);
+    await on.close();
+  });
+
+  it("CSV bulk import users", async () => {
+    const on = await boot({ ZKB_ALLOW_DESTRUCTIVE: "true" });
+    const h = H("write-key");
+    
+    const csv = "EmployeeCode,EmployeeName,CardNumber\n101,Alice,CARD1\n102,Bob,CARD2\n103,Charlie\n";
+    const res = await on.inject({ method: "POST", url: "/v1/devices/front/users-import", headers: h, payload: { csv } });
+    expect(res.statusCode).toBe(201);
+    const body = res.json();
+    expect(body).toHaveProperty("imported");
+    expect(body).toHaveProperty("updated");
+    expect(body).toHaveProperty("errors");
+    expect(body.imported + body.updated).toBeGreaterThan(0);
+    
+    await on.close();
+  });
+
+  it("firmware update endpoint exists (destructive)", async () => {
+    const on = await boot({ ZKB_ALLOW_DESTRUCTIVE: "true" });
+    const h = H("admin-key", { "x-confirm": "front" });
+    
+    const res = await on.inject({ method: "POST", url: "/v1/devices/front/firmware", headers: h, payload: {} });
+    expect(res.statusCode).toBe(202);
+    expect(res.json()).toMatchObject({ message: expect.any(String) });
+    
+    await on.close();
+  });
 });
