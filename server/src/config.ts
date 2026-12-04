@@ -275,15 +275,14 @@ export function loadConfig(): Config {
     // Handle worker settings: YAML or env
     const workerConfig = bridgeYaml.worker ?? {};
 
-    // Devices file: for now we still read from devices.yaml or use devices from YAML
-    // But we'll keep ZKB_DEVICES_FILE for backward compat
-    const devicesFile = env.ZKB_DEVICES_FILE || bridgeYaml.server?.host ? "/config/devices.yaml" : "/config/devices.yaml";
+    // Fallback device-registry path; only consulted when bridge.yaml declares no devices.
+    const devicesFile = env.ZKB_DEVICES_FILE || "/config/devices.yaml";
 
     // Build the Config object
     const config: Config = {
       ZKB_HOST: env.ZKB_HOST || bridgeYaml.server?.host || "0.0.0.0",
       ZKB_PORT: parseInt(env.ZKB_PORT || String(bridgeYaml.server?.port || 8080), 10),
-      ZKB_DEVICES_FILE: env.ZKB_DEVICES_FILE || devicesFile,
+      ZKB_DEVICES_FILE: devicesFile,
       ZKB_API_KEYS: apiKeysJson,
       ZKB_API_KEYS_FILE: env.ZKB_API_KEYS_FILE,
       ZKB_WORKER_CMD: env.ZKB_WORKER_CMD || "wine64 /opt/sdk/zkworker.exe",
