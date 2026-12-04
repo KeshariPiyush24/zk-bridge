@@ -10,7 +10,7 @@ import fs from "fs";
 import path from "path";
 import type { Device } from "../registry.js";
 import type { DevicePool } from "../worker/DevicePool.js";
-import { makeCaller } from "../sdk.js";
+import { makeCaller, mustAllowEmpty } from "../sdk.js";
 import { signBody } from "../push/pusher.js";
 
 export const SYNC_SCHEMA = "zk-bridge.sync.v1";
@@ -275,7 +275,8 @@ export class Syncer {
 
   private async readDeviceUsers(c: any, device: Device): Promise<Map<string, UserRecord>> {
     const users = new Map<string, UserRecord>();
-    await c.must("ReadAllUserID", [{ in: device.machineNumber }]);
+    // an empty user table answers false to ReadAllUserID; that is 0 users, not a rejection
+    await mustAllowEmpty(c, "ReadAllUserID", [{ in: device.machineNumber }], { machineNumber: device.machineNumber, code: 2 });
     for (let i = 0; i < 1_000_000; i++) {
       const r = await c.call("SSR_GetAllUserInfo", [
         { in: device.machineNumber },

@@ -18,8 +18,8 @@ All paths are under `/v1`. Scope = minimum API-key scope. Destructive routes als
 | POST | `/devices/{id}/users` | write |  | Create a user (409 if the enroll number exists) |
 | PUT | `/devices/{id}/users/{enrollNumber}` | write |  | Update a user; omitted fields keep their current value |
 | DELETE | `/devices/{id}/users/{enrollNumber}` | admin | yes | Delete the user and all of their fingerprints/card/password |
-| GET | `/devices/{id}/users/{enrollNumber}/templates/{fingerIndex}` | read |  | Fingerprint template as base64 text (experimental: not yet verified on hardware) **(experimental)** |
-| PUT | `/devices/{id}/users/{enrollNumber}/templates/{fingerIndex}` | write |  | Write a fingerprint template (experimental: not yet verified on hardware) **(experimental)** |
+| GET | `/devices/{id}/users/{enrollNumber}/templates/{fingerIndex}` | read |  | Fingerprint template as base64 text |
+| PUT | `/devices/{id}/users/{enrollNumber}/templates/{fingerIndex}` | write |  | Write a fingerprint template |
 | GET | `/devices/{id}/operation-logs` | read |  | Device operation (admin) log, oldest first |
 
 Also: `GET /healthz`, `GET /readyz`, `GET /openapi.json`, `GET /v1/devices`, `GET /v1/devices/{id}`, `GET /v1/push/status` (see PUSH.md), `GET /v1/sync/status` (see SYNC.md, read scope), and the admin escape hatch `POST /v1/devices/{id}/sdk/{method}`.

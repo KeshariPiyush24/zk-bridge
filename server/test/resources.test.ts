@@ -59,7 +59,12 @@ describe("device resource routes (fake worker)", () => {
     const pool = new DevicePool(
       "node",
       [path.join(dir, "fake-worker.mjs")],
-      () => ({ ZKPWD: SECRET, FAKE_LOG: logFile, ...(env.FAKE_EMPTY ? { FAKE_EMPTY: "1" } : {}) }),
+      // hand every FAKE_* knob in the environment to the spawned worker, so a test just passes it in `env`
+      () => ({
+        ZKPWD: SECRET,
+        FAKE_LOG: logFile,
+        ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith("FAKE_"))),
+      }),
       config.ZKB_QUEUE_MAX,
       config.ZKB_WORKER_IDLE_MS,
       config.ZKB_REQUEST_TIMEOUT_MS
@@ -231,10 +236,35 @@ describe("device resource routes (fake worker)", () => {
     await on.close();
   });
 
-  it("empty attendance table", async () => {
+  it("empty attendance table -> [] not 502 (firmware answers false to ReadGeneralLogData)", async () => {
     const e = await boot({ FAKE_EMPTY: "1" });
-    const j = (await e.inject({ method: "GET", url: "/v1/devices/front/attendance", headers: H("read-key") })).json();
-    expect(j).toEqual({ records: [], nextCursor: null });
+    const h = H("read-key");
+    const res = await e.inject({ method: "GET", url: "/v1/devices/front/attendance", headers: h });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ records: [], nextCursor: null });
+    await e.close();
+  });
+
+  it("empty user table -> [] and 404 not 502 (firmware answers false to ReadAllUserID)", async () => {
+    const e = await boot({ FAKE_NO_USERS: "1" });
+    const h = H("read-key");
+    const list = await e.inject({ method: "GET", url: "/v1/devices/front/users", headers: h });
+    expect(list.statusCode).toBe(200);
+    expect(list.json()).toEqual({ users: [], nextCursor: null });
+    expect((await e.inject({ method: "GET", url: "/v1/devices/front/users/1", headers: h })).statusCode).toBe(404);
+    // a first user can still be created on an empty device (the empty false must not read as "exists")
+    const created = await e.inject({ method: "POST", url: "/v1/devices/front/users", headers: H("write-key"), payload: { enrollNumber: "1", name: "P" } });
+    expect(created.statusCode).toBe(201);
+    await e.close();
+  });
+
+  it("a false from a table-read entry point with rows present is still a 502 rejection", async () => {
+    const e = await boot({ FAKE_REJECT_READS: "1" });
+    const h = H("read-key");
+    const att = await e.inject({ method: "GET", url: "/v1/devices/front/attendance", headers: h });
+    expect(att.statusCode).toBe(502);
+    expect(att.json().type).toBe("urn:zk-bridge:problem:device-rejected");
+    expect((await e.inject({ method: "GET", url: "/v1/devices/front/users", headers: h })).statusCode).toBe(502);
     await e.close();
   });
 
