@@ -315,6 +315,208 @@ export const routes: Route[] = [
       return { body: { records: page.items, nextCursor: page.nextCursor } };
     },
   },
+  {
+    id: "doors-list", method: "GET", path: "/devices/:id/doors", tag: "doors", scope: "read",
+    summary: "Read unlock groups (door access control)",
+    async handler(c) {
+      const r = await c.call("GetDoors", [mn(c), O("bstr")]);
+      return { body: { doors: r.ret !== false ? String(r.out[1] || "") : "" } };
+    },
+  },
+  {
+    id: "doors-set", method: "PUT", path: "/devices/:id/doors", tag: "doors", scope: "write",
+    summary: "Set unlock groups",
+    schema: { body: { type: "object", required: ["doors"], additionalProperties: false, properties: { doors: { type: "string" } } } },
+    async handler(c) {
+      await c.must("SetDoors", [mn(c), I(c.body.doors)]);
+      return { body: { doors: c.body.doors } };
+    },
+  },
+  {
+    id: "doors-state", method: "GET", path: "/devices/:id/doors/state", tag: "doors", scope: "read",
+    summary: "Door sensor state",
+    async handler(c) {
+      const r = await c.call("GetDoorsStatus", [mn(c), O("i32")]);
+      return { body: { state: r.ret !== false ? (r.out[1] as number) : null } };
+    },
+  },
+  {
+    id: "bells-list", method: "GET", path: "/devices/:id/bells", tag: "bells", scope: "read",
+    summary: "Get bell schedule",
+    async handler(c) {
+      const r = await c.call("GetBells", [mn(c), O("bstr")]);
+      return { body: { bells: r.ret !== false ? String(r.out[1] || "") : "" } };
+    },
+  },
+  {
+    id: "bells-set", method: "PUT", path: "/devices/:id/bells", tag: "bells", scope: "write",
+    summary: "Set bell schedule",
+    schema: { body: { type: "object", required: ["bells"], additionalProperties: false, properties: { bells: { type: "string" } } } },
+    async handler(c) {
+      await c.must("SetBells", [mn(c), I(c.body.bells)]);
+      return { body: { bells: c.body.bells } };
+    },
+  },
+  {
+    id: "holidays-list", method: "GET", path: "/devices/:id/holidays", tag: "holidays", scope: "read",
+    summary: "Get holiday schedule",
+    async handler(c) {
+      const r = await c.call("GetHolidays", [mn(c), O("bstr")]);
+      return { body: { holidays: r.ret !== false ? String(r.out[1] || "") : "" } };
+    },
+  },
+  {
+    id: "holidays-set", method: "PUT", path: "/devices/:id/holidays", tag: "holidays", scope: "write",
+    summary: "Set holiday schedule",
+    schema: { body: { type: "object", required: ["holidays"], additionalProperties: false, properties: { holidays: { type: "string" } } } },
+    async handler(c) {
+      await c.must("SetHolidays", [mn(c), I(c.body.holidays)]);
+      return { body: { holidays: c.body.holidays } };
+    },
+  },
+  {
+    id: "settings-get", method: "GET", path: "/devices/:id/settings", tag: "settings", scope: "read",
+    summary: "Get system option by key",
+    schema: { querystring: { type: "object", required: ["key"], additionalProperties: false, properties: { key: { type: "string", minLength: 1 } } } },
+    async handler(c) {
+      if (!c.query.key) throw new ValidationError("key is required");
+      const r = await c.call("GetSysOption", [mn(c), I(String(c.query.key)), O("bstr")]);
+      if (r.ret === false) throw new NotFoundError(`Setting ${c.query.key} not found on device ${c.device.id}`);
+      return { body: { key: c.query.key, value: r.out[2] as string } };
+    },
+  },
+  {
+    id: "settings-set", method: "PUT", path: "/devices/:id/settings", tag: "settings", scope: "write",
+    summary: "Set system option (key+value in body)",
+    schema: { body: { type: "object", required: ["key", "value"], additionalProperties: false, properties: { key: { type: "string", minLength: 1 }, value: { type: "string" } } } },
+    async handler(c) {
+      await c.must("SetSysOption", [mn(c), I(c.body.key), I(c.body.value)]);
+      return { body: { key: c.body.key, value: c.body.value } };
+    },
+  },
+  {
+    id: "factory-reset", method: "POST", path: "/devices/:id/factory-reset", tag: "control", scope: "admin", destructive: true,
+    summary: "Factory reset the device (irreversible)",
+    async handler(c) {
+      await c.must("ClearData", [mn(c)]);
+      return { status: 204 };
+    },
+  },
+  {
+    id: "firmware-update", method: "POST", path: "/devices/:id/firmware", tag: "control", scope: "admin", destructive: true,
+    summary: "Update device firmware via multipart upload",
+    async handler(c) {
+      // Placeholder: firmware multipart handling would be in the route registration
+      // For now, calling a stub method
+      await c.must("UpdateFirmware", [mn(c), I("")]);
+      return { status: 202, body: { message: "firmware update requested" } };
+    },
+  },
+  {
+    id: "template-delete", method: "DELETE", path: "/devices/:id/users/:enrollNumber/templates/:fingerIndex", tag: "templates", scope: "admin", destructive: true,
+    summary: "Delete a single fingerprint template",
+    async handler(c) {
+      await loadUser(c, c.params.enrollNumber!);
+      await c.must("DelUserTmp", [mn(c), I(c.params.enrollNumber!), I(Number(c.params.fingerIndex))]);
+      return { status: 204 };
+    },
+  },
+  {
+    id: "sms-get", method: "GET", path: "/devices/:id/sms", tag: "sms", scope: "read",
+    summary: "Get SMS configuration",
+    async handler(c) {
+      const r = await c.call("GetSMS", [mn(c), O("bstr"), O("bstr")]);
+      return { body: { receiver: r.ret !== false ? (r.out[1] as string) : "", message: r.ret !== false ? (r.out[2] as string) : "" } };
+    },
+  },
+  {
+    id: "sms-set", method: "POST", path: "/devices/:id/sms", tag: "sms", scope: "write",
+    summary: "Set SMS receiver and message",
+    schema: { body: { type: "object", required: ["receiver", "message"], additionalProperties: false, properties: { receiver: { type: "string", minLength: 1 }, message: { type: "string" } } } },
+    async handler(c) {
+      await c.must("SetSMS", [mn(c), I(c.body.receiver), I(c.body.message)]);
+      return { status: 201, body: { receiver: c.body.receiver, message: c.body.message } };
+    },
+  },
+  {
+    id: "sms-delete", method: "DELETE", path: "/devices/:id/sms", tag: "sms", scope: "admin", destructive: true,
+    summary: "Delete SMS configuration",
+    async handler(c) {
+      await c.must("DeleteSMS", [mn(c)]);
+      return { status: 204 };
+    },
+  },
+  {
+    id: "power-off", method: "POST", path: "/devices/:id/power-off", tag: "control", scope: "admin", destructive: true,
+    summary: "Power off the device",
+    async handler(c) {
+      await c.must("PowerOffDevice", [mn(c)]);
+      return { status: 202, body: { message: "power off requested" } };
+    },
+  },
+  {
+    id: "attendance-range-delete", method: "DELETE", path: "/devices/:id/attendance-range", tag: "attendance", scope: "admin", destructive: true,
+    summary: "Delete attendance records in a date range (since inclusive, until exclusive)",
+    schema: { querystring: { type: "object", additionalProperties: false, properties: { since: str, until: str } } },
+    async handler(c) {
+      const since = parseInstant("since", c.query.since);
+      const until = parseInstant("until", c.query.until);
+      if (since === null || until === null) throw new ValidationError("since and until are required");
+      const sinceWall = instantToWall(since, c.device.timezone);
+      const untilWall = instantToWall(until, c.device.timezone);
+      await c.must("DeleteAttlogBetweenTheDate", [
+        mn(c),
+        I(sinceWall.y), I(sinceWall.mo), I(sinceWall.d), I(sinceWall.h), I(sinceWall.mi), I(sinceWall.s),
+        I(untilWall.y), I(untilWall.mo), I(untilWall.d), I(untilWall.h), I(untilWall.mi), I(untilWall.s),
+      ]);
+      return { status: 204 };
+    },
+  },
+  {
+    id: "users-import-csv", method: "POST", path: "/devices/:id/users-import", tag: "users", scope: "write",
+    summary: "Bulk import users from CSV (EmployeeCode, EmployeeName, CardNumber)",
+    async handler(c) {
+      // CSV parsing and bulk import logic
+      const csv = c.body.csv as string || "";
+      const lines = csv.trim().split("\n").filter(Boolean);
+      const errors: { row: number; error: string }[] = [];
+      let imported = 0, updated = 0;
+      
+      // Skip header if present
+      let startIdx = 0;
+      if (lines.length > 0) {
+        const header = lines[0].split(",").map((x) => x.trim().toLowerCase());
+        if (header.includes("employeecode") || header.includes("employeename")) startIdx = 1;
+      }
+      
+      for (let i = startIdx; i < lines.length; i++) {
+        try {
+          const parts = lines[i].split(",").map((x) => x.trim());
+          if (parts.length < 2) continue;
+          const enrollNumber = parts[0];
+          const name = parts[1];
+          const cardNumber = parts.length > 2 ? parts[2] : undefined;
+          
+          if (!enrollNumber || !name) {
+            errors.push({ row: i + 1, error: "Missing enrollNumber or name" });
+            continue;
+          }
+          
+          const exists = (await c.call("SSR_GetUserInfo", [mn(c), I(enrollNumber), O("bstr"), O("bstr"), O("i32"), O("bool")])).ret !== false;
+          
+          if (cardNumber) await c.must("SetStrCardNumber", [I(cardNumber)]);
+          await c.must("SSR_SetUserInfo", [mn(c), I(enrollNumber), I(name), I(""), I(0), I(true)]);
+          
+          if (exists) updated++; else imported++;
+        } catch (e) {
+          errors.push({ row: i + 1, error: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      
+      return { status: 201, body: { imported, updated, errors, totalProcessed: imported + updated + errors.length } };
+    },
+  },
+
 ];
 
 export async function setupResourceRoutes(

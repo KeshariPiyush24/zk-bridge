@@ -1,6 +1,7 @@
 import { z } from "zod";
 import fs from "fs";
 import { parse as parseYaml } from "yaml";
+import { loadBridgeConfigYaml } from "./config.js";
 
 const deviceSchema = z.object({
   id: z.union([z.string(), z.number()]).transform(String).refine((s) => /^[a-zA-Z0-9-_]+$/.test(s), "must be url-safe"),
@@ -45,7 +46,41 @@ export function resolveCommKey(d: Pick<Device, "commKey" | "commKeyEnv">): strin
 
 export type Device = z.infer<typeof deviceSchema>;
 
-export function loadRegistry(filePath: string): Map<string, Device> {
+/**
+ * Load devices from bridge.yaml if available, otherwise fall back to devices.yaml file.
+ * First checks ZKB_CONFIG env var or ./bridge.yaml; if not found, tries ZKB_DEVICES_FILE.
+ */
+export function loadRegistry(devicesFilePath?: string): Map<string, Device> {
+  const configPath = process.env.ZKB_CONFIG || "./bridge.yaml";
+  
+  // Try YAML config first
+  const bridgeYaml = loadBridgeConfigYaml(configPath);
+  
+  if (bridgeYaml?.devices && bridgeYaml.devices.length > 0) {
+    // Build registry from YAML devices
+    const registry = new Map<string, Device>();
+    const defaults = bridgeYaml.defaults ?? {};
+    const seenIds = new Set<string>();
+
+    for (const raw of bridgeYaml.devices) {
+      const device = deviceSchema.parse({ ...defaults, ...raw });
+      if (!device.enabled) continue;
+      if (seenIds.has(device.id)) {
+        throw new Error(`Duplicate device id: ${device.id}`);
+      }
+      seenIds.add(device.id);
+      registry.set(device.id, device);
+    }
+
+    return registry;
+  }
+
+  // Fall back to devices.yaml file
+  const filePath = devicesFilePath || process.env.ZKB_DEVICES_FILE || "/config/devices.yaml";
+  if (!fs.existsSync(filePath)) {
+    throw new Error(`Neither bridge.yaml devices nor ${filePath} found`);
+  }
+
   const content = fs.readFileSync(filePath, "utf-8");
   const data = parseYaml(content) as unknown;
 

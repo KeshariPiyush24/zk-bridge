@@ -12,7 +12,7 @@ services:
       - "${ZKB_PORT:-8080}:8080"
     volumes:
       - ./sdk:/sdk:ro
-      - ./config:/config:ro
+      - ./bridge.yaml:/config/bridge.yaml:ro
       - zkb-wine:/home/zkb/.wine
     env_file:
       - .env
@@ -20,6 +20,7 @@ services:
       - ZKB_SDK_DIR=/app/sdk
       - ZKB_SDK_OVERRIDE=/sdk
       - ZKB_OPT_SDK_DIR=/opt/sdk
+      - ZKB_CONFIG=/config/bridge.yaml
       - WINEPREFIX=/home/zkb/.wine
       - DISPLAY=:99
     healthcheck:

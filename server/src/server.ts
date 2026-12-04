@@ -26,40 +26,7 @@ export async function buildServer(
   // Load config from YAML or env vars
   let config = opts.config;
   if (!config) {
-    const configPath = process.env.ZKB_CONFIG_FILE || "./config/zk-bridge.yaml";
-    const bridgeYaml = loadBridgeConfigYaml(configPath);
-    const resolved = resolveBridgeConfig(bridgeYaml, process.env);
-
-    // If YAML exists, use it; otherwise fall back to env-based config
-    if (bridgeYaml) {
-      // Build config from resolved YAML + env overrides
-      config = {
-        ZKB_HOST: process.env.ZKB_HOST || resolved.serverHost,
-        ZKB_PORT: parseInt(process.env.ZKB_PORT || String(resolved.serverPort), 10),
-        ZKB_DEVICES_FILE: process.env.ZKB_DEVICES_FILE || "/config/devices.yaml",
-        ZKB_API_KEYS: process.env.ZKB_API_KEYS || "",
-        ZKB_WORKER_CMD: process.env.ZKB_WORKER_CMD || "wine64 /opt/sdk/zkworker.exe",
-        ZKB_SDK_DIR: process.env.ZKB_SDK_DIR || "/sdk",
-        ZKB_QUEUE_MAX: parseInt(process.env.ZKB_QUEUE_MAX || "50", 10),
-        ZKB_WORKER_IDLE_MS: parseInt(process.env.ZKB_WORKER_IDLE_MS || "30000", 10),
-        ZKB_REQUEST_TIMEOUT_MS: parseInt(process.env.ZKB_REQUEST_TIMEOUT_MS || "30000", 10),
-        ZKB_ALLOW_DESTRUCTIVE: process.env.ZKB_ALLOW_DESTRUCTIVE || (resolved.allowDestructive ? "true" : "false"),
-        ZKB_LOG_LEVEL: process.env.ZKB_LOG_LEVEL || (resolved.logLevel as any),
-        ZKB_PUSH_URL: process.env.ZKB_PUSH_URL,
-        ZKB_PUSH_SECRET: process.env.ZKB_PUSH_SECRET,
-        ZKB_PUSH_INTERVAL_MS: parseInt(process.env.ZKB_PUSH_INTERVAL_MS || "30000", 10),
-        ZKB_PUSH_BATCH_SIZE: parseInt(process.env.ZKB_PUSH_BATCH_SIZE || "200", 10),
-        ZKB_PUSH_STATE_FILE: process.env.ZKB_PUSH_STATE_FILE || "./data/push-state.json",
-        ZKB_PUSH_INITIAL: process.env.ZKB_PUSH_INITIAL || "now",
-        ZKB_PUSH_DEVICES: process.env.ZKB_PUSH_DEVICES,
-        ZKB_PUSH_FULL_SCAN_MS: parseInt(process.env.ZKB_PUSH_FULL_SCAN_MS || "600000", 10),
-        ZKB_PUSH_ALLOW_INSECURE: process.env.ZKB_PUSH_ALLOW_INSECURE || "false",
-        ZKB_PUSH_TIMEOUT_MS: parseInt(process.env.ZKB_PUSH_TIMEOUT_MS || "15000", 10),
-      } as any as Config;
-    } else {
-      // Fall back to env-based config
-      config = loadConfig();
-    }
+    config = loadConfig();
   }
 
   const app = fastify({
@@ -158,7 +125,7 @@ export async function buildServer(
   );
 
   // Sync from CoreOne (off unless coreone.url is set in YAML)
-  const bridgeYaml = loadBridgeConfigYaml(process.env.ZKB_CONFIG_FILE || "./config/zk-bridge.yaml");
+  const bridgeYaml = loadBridgeConfigYaml(process.env.ZKB_CONFIG || "./bridge.yaml");
   const resolved = resolveBridgeConfig(bridgeYaml, process.env);
   const pkgJsonPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "../package.json");
   let bridgeVersion = "0.1.0";

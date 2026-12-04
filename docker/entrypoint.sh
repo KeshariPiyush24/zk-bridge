@@ -72,6 +72,12 @@ if [ -z "$ZKB_WORKER_CMD" ]; then
   echo "[entrypoint] Using default worker command: $ZKB_WORKER_CMD"
 fi
 
-# 9. Run the Node server
+# 9. Set ZKB_CONFIG to /config/bridge.yaml if not already set
+if [ -z "$ZKB_CONFIG" ]; then
+  export ZKB_CONFIG=/config/bridge.yaml
+  echo "[entrypoint] Using ZKB_CONFIG=$ZKB_CONFIG"
+fi
+
+# 10. Run the Node server
 echo "[entrypoint] Starting server..."
 exec node /app/dist/index.js
