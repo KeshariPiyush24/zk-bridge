@@ -14,3 +14,4 @@ config/devices.yaml
 worker/spike-req.jsonl
 dist-windows/
 data/
+bridge.yaml
