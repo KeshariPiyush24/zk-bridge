@@ -30,6 +30,21 @@ services:
       retries: 3
       start_period: 10s
 
+  # Cloudflare Tunnel so CoreOne (Railway/VPS) can reach the bridge. Opt-in:
+  #   TUNNEL_TOKEN=... in .env, then `docker compose --profile tunnel up -d`.
+  # Public hostname route in Zero Trust: http://zk-bridge:8080
+  cloudflared:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:latest
+    container_name: zk-bridge-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN:-}
+    depends_on:
+      zk-bridge:
+        condition: service_healthy
+
 volumes:
   zkb-wine:
     driver: local

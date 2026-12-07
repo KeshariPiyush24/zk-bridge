@@ -17,6 +17,8 @@ curl localhost:8080/readyz         # → {"status":"ready"}
 curl -H "Authorization: Bearer <key>" localhost:8080/v1/devices
 ```
 
+To reach the bridge from CoreOne in the cloud, add the tunnel: put `TUNNEL_TOKEN=<token>` in `.env` (Zero Trust → Networks → Tunnels), set the tunnel's public hostname route to `http://zk-bridge:8080`, then `docker compose --profile tunnel up -d`. Windows hosts: `install.ps1 -TunnelToken` ([docs/WINDOWS.md](docs/WINDOWS.md)).
+
 The `bridge.yaml` file is the single source of truth — devices, API keys, worker settings all live there. An annotated example with every field documented: `bridge.example.yaml`.
 
 ## REST API
