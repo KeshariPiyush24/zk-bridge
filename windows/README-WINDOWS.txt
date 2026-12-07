@@ -23,7 +23,8 @@ QUICK START
 4. Check health:  powershell -ExecutionPolicy Bypass -File .\status.ps1
    Undo all:      powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -RemoveData
 
-5. To reach this bridge from CoreOne in the cloud, run cloudflared on this machine.
+5. To reach this bridge from CoreOne (Railway, a VPS, anywhere), create a Cloudflare Tunnel and add
+   -TunnelToken <token> to the install command above. It installs cloudflared as an auto-start service.
    See WINDOWS.md > "Connecting CoreOne to this bridge".
 
 

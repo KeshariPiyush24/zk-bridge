@@ -152,6 +152,10 @@ if (-not $RemoveData) {
     Write-Host "  + Configuration and logs (use -RemoveData to remove)" -ForegroundColor Gray
 }
 Write-Host ""
+if (Get-Service -Name 'cloudflared' -ErrorAction SilentlyContinue) {
+    Write-Host "  + cloudflared service (remove it yourself: cloudflared service uninstall)" -ForegroundColor Gray
+}
+Write-Host ""
 Write-Host "NEVER CHANGED:" -ForegroundColor Green
 Write-Host "  + Firewall rules" -ForegroundColor Gray
 Write-Host "  + Network settings" -ForegroundColor Gray

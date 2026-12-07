@@ -4,8 +4,8 @@
   Installs ZK Bridge in place and registers one Scheduled Task. Fully reversible with uninstall.ps1.
 .DESCRIPTION
   Writes a single config file (config\bridge.yaml). The bridge serves REST only; it does not push
-  attendance anywhere (CoreOne reads punches from ePushServer). To reach this bridge from CoreOne in
-  the cloud, run cloudflared on this machine - see WINDOWS.md.
+  attendance anywhere (CoreOne reads punches from ePushServer). Pass -TunnelToken to also install
+  cloudflared as an auto-start Windows service so CoreOne (Railway, a VPS, anywhere) can reach this bridge.
 .PARAMETER SdkSource
   Folder holding the vendor SDK DLLs (zkemkeeper.dll, ZKEMCrypto.dll, ...). Defaults to the sdk/ folder
   inside the bundle. Only *.dll files are copied.
@@ -32,6 +32,11 @@
 .PARAMETER AllowDestructive
   Leave destructive routes (factory reset, firmware, wipe attendance, delete user) enabled.
   Off by default.
+.PARAMETER TunnelToken
+  Cloudflare Tunnel token (Zero Trust > Networks > Tunnels > your tunnel > the eyJ... string). Installs
+  cloudflared if missing, registers it as an auto-start service and checks it is running. The public
+  hostname -> http://127.0.0.1:<Port> route is set in the Cloudflare dashboard, not here. Skipped if a
+  cloudflared service already exists (to change the token run: cloudflared service uninstall).
 #>
 [CmdletBinding()]
 param(
@@ -45,7 +50,8 @@ param(
     [string]$DeviceCommKey,
     [string]$DeviceTag,
     [string]$DeviceTimezone = 'Asia/Kolkata',
-    [switch]$AllowDestructive
+    [switch]$AllowDestructive,
+    [string]$TunnelToken
 )
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'lib.ps1')
@@ -250,15 +256,47 @@ if ($apiKey -and $devices.Count -gt 0) {
     }
 }
 
+# --- cloudflared tunnel (optional) -------------------------------------------------------------
+if ($TunnelToken) {
+    Step "Cloudflare Tunnel"
+    $cfExe = Join-Path ${env:ProgramFiles(x86)} 'cloudflared\cloudflared.exe'
+    if (-not (Test-Path -LiteralPath $cfExe)) {
+        $msi = Join-Path $env:TEMP 'cloudflared-windows-amd64.msi'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.msi' -OutFile $msi -UseBasicParsing
+        $sig = Get-AuthenticodeSignature -LiteralPath $msi
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Cloudflare') {
+            Remove-Item -LiteralPath $msi -Force
+            Fail "cloudflared installer signature is not a valid Cloudflare signature ($($sig.Status)); not installing."
+        }
+        $msiProc = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', "`"$msi`"", '/qn') -Wait -PassThru
+        Remove-Item -LiteralPath $msi -Force -ErrorAction SilentlyContinue
+        if ($msiProc.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $cfExe)) { Fail "cloudflared MSI install failed (exit $($msiProc.ExitCode))." }
+        Ok "cloudflared installed ($cfExe)"
+    }
+    if (Get-Service -Name 'cloudflared' -ErrorAction SilentlyContinue) {
+        Ok "cloudflared service already exists (kept; token not changed)"
+    } else {
+        & $cfExe service install $TunnelToken
+        if ($LASTEXITCODE -ne 0) { Fail "cloudflared service install failed (exit $LASTEXITCODE). Check the token." }
+    }
+    Set-Service -Name 'cloudflared' -StartupType Automatic
+    Start-Service -Name 'cloudflared' -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 3
+    if ((Get-Service -Name 'cloudflared').Status -ne 'Running') { Fail "cloudflared service is not running. See Get-WinEvent -LogName Application -ProviderName cloudflared." }
+    Ok "cloudflared service running, starts at boot"
+}
+
 # --- report ------------------------------------------------------------------------------------
 Write-Host ""
 Write-Host "=== INSTALLED. CHANGES MADE TO THIS MACHINE ===" -ForegroundColor Green
 Write-Host "FILES     everything is under $InstallDir (app, runtime, bin, sdk, config, data, logs, scripts)"
 Write-Host "REGISTRY  COM class for ProgID zkemkeeper.ZKEM (HKLM\SOFTWARE\Classes) -> $ourDll"
 Write-Host "TASK      one Scheduled Task '$taskName' (SYSTEM, at startup, restarts on failure)"
-Write-Host "NOT TOUCHED  firewall rules, network adapters/DNS/hosts, PATH, Windows services, port forwarding, other software"
+if ($TunnelToken) { Write-Host "SERVICE   cloudflared (Cloudflare Tunnel, automatic start). Remove: cloudflared service uninstall" }
+Write-Host "NOT TOUCHED  firewall rules, network adapters/DNS/hosts, PATH, port forwarding, other software$(if (-not $TunnelToken) { ', Windows services' })"
 Write-Host "LISTENS   127.0.0.1:$port only (no inbound exposure). Outbound: the device (TCP 4370)."
 Write-Host ""
-Write-Host "NEXT: to reach this bridge from CoreOne (cloud), run cloudflared on this machine - WINDOWS.md."
+if (-not $TunnelToken) { Write-Host "NEXT: to reach this bridge from CoreOne, re-run with -TunnelToken <token> (WINDOWS.md > Connecting CoreOne)." }
 Write-Host "Check any time:  powershell -File `"$InstallDir\scripts\status.ps1`""
 Write-Host "Undo everything: powershell -File `"$InstallDir\scripts\uninstall.ps1`""

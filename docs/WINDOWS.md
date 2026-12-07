@@ -96,41 +96,39 @@ devices:
 
 ## Connecting CoreOne to this bridge
 
-CoreOne runs on Railway, in the cloud. The bridge listens on loopback only and the office line has no
+CoreOne runs in the cloud (Railway or any VPS). The bridge listens on loopback only and the office line has no
 static IP, so CoreOne cannot dial in directly. A **Cloudflare Tunnel** fixes that: `cloudflared` runs
 on this PC and dials **outbound** to Cloudflare, so there is nothing to port-forward and no static IP
 to buy. Each tunnel keeps four connections to two Cloudflare data centers, and it runs as a Windows
 service that starts at boot.
 
-**1. Install cloudflared** (elevated PowerShell):
-
-```powershell
-winget install --id Cloudflare.cloudflared
-# or download cloudflared-windows-amd64.exe from https://github.com/cloudflare/cloudflared/releases
-```
-
-**2. Create the tunnel.** In the Cloudflare dashboard → **Zero Trust** → **Networks** → **Tunnels** →
+**1. Create the tunnel.** In the Cloudflare dashboard → **Zero Trust** → **Networks** → **Tunnels** →
 **Create a tunnel** → Cloudflared. Name it `zk-bridge-office`. On the connector step, copy the token
 (`eyJh...`); you do not need to run the command it shows.
 
-**3. Add a public hostname** to the tunnel: subdomain `zkb`, domain `thinkpixellabs.com`, service
+**2. Add a public hostname** to the tunnel: subdomain `zkb`, domain `thinkpixellabs.com`, service
 `http://127.0.0.1:8080`. Save.
 
-**4. Install the service with the token** on the PC (elevated PowerShell):
+**3. Install cloudflared and the service with the token.** One extra flag on the installer does it
+(installs cloudflared from Cloudflare's signed MSI, registers the service, sets it to start at boot,
+checks it is running; safe to re-run, an existing cloudflared service is kept):
 
 ```powershell
-& "C:\Program Files (x86)\cloudflared\cloudflared.exe" service install <TOKEN>
-Set-Service cloudflared -StartupType Automatic
-Start-Service cloudflared
+.\install.ps1 -DeviceId <serial> -DeviceHost <ip> -DeviceCommKey 000000 -TunnelToken <TOKEN>
 ```
 
-**5. Lock it down.** The bridge can add users and (if enabled) wipe them, so do not leave the hostname
+Already installed the bridge? Re-run with the same device flags plus `-TunnelToken`; your
+`config\bridge.yaml` is not touched. Manual equivalent: `winget install --id Cloudflare.cloudflared`, then
+`& "C:\Program Files (x86)\cloudflared\cloudflared.exe" service install <TOKEN>`.
+Linux/macOS hosts: `scripts/install-cloudflared.sh`.
+
+**4. Lock it down.** The bridge can add users and (if enabled) wipe them, so do not leave the hostname
 open to the internet. In Zero Trust → **Access** → **Applications**, add a self-hosted app for
 `zkb.thinkpixellabs.com` with a **Service Auth** policy and create a **service token**. CoreOne then
 sends `CF-Access-Client-Id` and `CF-Access-Client-Secret` on every call. The bridge's own bearer key
 stays as a second layer.
 
-**6. Verify from outside the LAN.** From any other machine:
+**5. Verify from outside the LAN.** From any other machine:
 
 ```bash
 curl -H "CF-Access-Client-Id: <id>" -H "CF-Access-Client-Secret: <secret>" \
